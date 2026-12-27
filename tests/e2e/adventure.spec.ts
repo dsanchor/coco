@@ -41,6 +41,9 @@ test("una ruta avanza entre paradas y continúa donde se dejó", async ({ page }
   await page.getByRole("link", { name: "← Volver" }).click();
   await page.getByRole("button", { name: /Viajera de prueba/ }).click();
   await expect(page.getByRole("heading", { name: "¡La aventura nos espera!" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Explorar Coco" }).getByRole("link", { name: "Viajes" }).click();
+  await expect(page).toHaveURL(/#viajes$/);
+  await expect(page.getByRole("heading", { name: "Elige tu viaje" })).toBeVisible();
   for (const name of ["Coco aventurera con mochila y brújula", "Coco detective con lupa", "Coco astronauta", "Coco profesora de inglés"]) {
     const image = page.getByRole("img", { name }).first();
     await expect(image).toBeVisible();

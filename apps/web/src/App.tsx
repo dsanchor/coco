@@ -60,10 +60,34 @@ function Worlds() {
   const [error, setError] = useState("");
   useEffect(() => { Promise.all([api<World[]>("/worlds"), api<Adventure[]>("/adventures")]).then(([w, a]) => { setWorlds(w); setAdventures(a); }).catch((e) => setError(e.message)); }, []);
   if (!sessionStorage.getItem(profileKey)) return <Profiles />;
-  return <Layout><main className="page dashboard"><div className="dashboard-hello"><div><span className="eyebrow">✦ TU AVENTURA EMPIEZA AQUÍ</span><h1>¡Hola{profile ? `, ${profile.name}` : ""}!</h1><p>¿Qué descubriremos hoy?</p></div><div className="stats"><span>⚡ <b>{profile?.xp ?? 0}</b> XP</span><span>⭐ <b>{profile?.stars ?? 0}</b></span><span>🚀 Nivel <b>{Math.floor((profile?.xp ?? 0) / 100) + 1}</b></span></div></div><ErrorNote error={error} /><section className="featured"><div><span className="pill">✦ ¡NUEVOS VIAJES!</span><h2>¡La aventura nos espera!</h2><p>Recorre el río, descubre sus paradas y llega al gran reto final con Coco.</p><Link className="button light" to="/aventura/rio-luminoso">Explorar aventura →</Link></div><Coco variant="adventurer" /></section>
-    <div className="section-title"><div><span className="eyebrow">UN CAMINO LLENO DE SORPRESAS</span><h2>Elige tu viaje</h2></div></div>
-    <div className="world-grid journey-grid">{adventures.filter((adventure) => adventure.route).map((adventure) => <Link key={adventure.id} className={`world-card route-card ${adventure.route!.color}`} to={`/aventura/${adventure.id}`}><div className="journey-art"><span className="world-icon">{adventure.route!.icon}</span><Coco variant={cocoForRoute[adventure.id] ?? "adventurer"} /></div><div className="journey-copy"><span className="journey-tag">✦ 6 PARADAS · GRAN RETO</span><h3>{adventure.title}</h3><p>{adventure.description}</p><span className="route-preview" aria-hidden="true">{adventure.route!.stops.map((stop) => stop.icon).join(" · ")}</span><span className="world-action">¡Comenzar el viaje! →</span></div></Link>)}</div>
-    <div className="section-title"><div><span className="eyebrow">ELIGE TU PRÓXIMA PARADA</span><h2>Explora los mundos</h2></div><span>¡Hay mucho por descubrir! ✨</span></div><div className="world-grid">{worlds.map((world) => { const adventure = adventures.find((item) => item.world === world.id); return <Link key={world.id} className={`world-card subject-card ${world.color}`} to={`/aventura/${adventure?.id ?? ""}`}><span className="world-icon">{world.icon}</span>{world.id === "english" && <Coco variant="englishTeacher" />}<h3>{world.title}</h3><p>{world.description}</p><span className="world-action">¡Explorar! →</span></Link>; })}</div><p className="short-adventure"><Link to="/aventura/bosque">🌳 ¿Un paseo cortito? Explora el bosque misterioso →</Link></p></main></Layout>;
+  const journeys = adventures.filter((adventure) => adventure.route);
+  return <Layout><main className="page dashboard dashboard-shell">
+    <aside className="dashboard-sidebar">
+      <div className="sidebar-heading"><span>✦</span><div><strong>Mi universo</strong><small>Juega con Coco</small></div></div>
+      <nav aria-label="Explorar Coco">
+        <a href="#inicio"><span aria-hidden="true">🏠</span> Inicio</a>
+        <a href="#viajes"><span aria-hidden="true">🧭</span> Viajes</a>
+        <a href="#mundos"><span aria-hidden="true">🌈</span> Mundos</a>
+        <Link to="/perfiles"><span aria-hidden="true">🦊</span> Jugadores</Link>
+        <Link to="/familia"><span aria-hidden="true">🔒</span> Familia</Link>
+      </nav>
+      <div className="sidebar-message"><span aria-hidden="true">✨</span><strong>¡Cada paso cuenta!</strong><small>Explora a tu ritmo.</small></div>
+    </aside>
+    <div className="dashboard-content" id="inicio">
+      <div className="dashboard-hello"><div><span className="eyebrow">✦ TU AVENTURA EMPIEZA AQUÍ</span><h1>¡Hola{profile ? `, ${profile.name}` : ""}!</h1><p>¿Qué descubriremos hoy?</p></div><div className="stats"><span>⚡ <b>{profile?.xp ?? 0}</b> XP</span><span>⭐ <b>{profile?.stars ?? 0}</b></span><span>🚀 Nivel <b>{Math.floor((profile?.xp ?? 0) / 100) + 1}</b></span></div></div>
+      <ErrorNote error={error} />
+      <div className="dashboard-highlights">
+        <section className="featured"><div><span className="pill">✦ ¡NUEVOS VIAJES!</span><h2>¡La aventura nos espera!</h2><p>Recorre el río, descubre sus paradas y llega al gran reto final con Coco.</p><Link className="button light" to="/aventura/rio-luminoso">Explorar aventura →</Link></div><Coco variant="adventurer" /></section>
+        <section className="journey-list" aria-labelledby="journey-list-title"><span className="eyebrow">TU MAPA DE AVENTURAS</span><h2 id="journey-list-title">¿Adónde vamos?</h2><p>Elige un camino para descubrirlo con Coco.</p><div>{journeys.map((adventure) => <Link className="journey-list-item" key={adventure.id} to={`/aventura/${adventure.id}`}><span className={`journey-list-icon ${adventure.route!.color}`}>{adventure.route!.icon}</span><span><strong>{adventure.title}</strong><small>{adventure.route!.stops.length} paradas por explorar</small></span><span aria-hidden="true">→</span></Link>)}</div></section>
+      </div>
+      <section id="viajes" aria-labelledby="journeys-title">
+        <div className="section-title"><div><span className="eyebrow">UN CAMINO LLENO DE SORPRESAS</span><h2 id="journeys-title">Elige tu viaje</h2></div></div>
+        <div className="world-grid journey-grid">{journeys.map((adventure) => <Link key={adventure.id} className={`world-card route-card ${adventure.route!.color}`} to={`/aventura/${adventure.id}`}><div className="journey-art"><span className="world-icon">{adventure.route!.icon}</span><Coco variant={cocoForRoute[adventure.id] ?? "adventurer"} /></div><div className="journey-copy"><span className="journey-tag">✦ {adventure.route!.stops.length} PARADAS · GRAN RETO</span><h3>{adventure.title}</h3><p>{adventure.description}</p><span className="route-preview" aria-hidden="true">{adventure.route!.stops.map((stop) => stop.icon).join(" · ")}</span><span className="world-action">¡Comenzar el viaje! →</span></div></Link>)}</div>
+      </section>
+      <section id="mundos" aria-labelledby="worlds-title"><div className="section-title"><div><span className="eyebrow">ELIGE TU PRÓXIMA PARADA</span><h2 id="worlds-title">Explora los mundos</h2></div><span>¡Hay mucho por descubrir! ✨</span></div><div className="world-grid">{worlds.map((world) => { const adventure = adventures.find((item) => item.world === world.id); return <Link key={world.id} className={`world-card subject-card ${world.color}`} to={`/aventura/${adventure?.id ?? ""}`}><span className="world-icon">{world.icon}</span>{world.id === "english" && <Coco variant="englishTeacher" />}<h3>{world.title}</h3><p>{world.description}</p><span className="world-action">¡Explorar! →</span></Link>; })}</div></section>
+      <p className="short-adventure"><Link to="/aventura/bosque">🌳 ¿Un paseo cortito? Explora el bosque misterioso →</Link></p>
+    </div>
+  </main></Layout>;
 }
 function RouteMap({ adventure, step, finished }: { adventure: Adventure; step: number; finished: boolean }) {
   const route = adventure.route!;
