@@ -1,4 +1,5 @@
 import { activitySchema, type Activity, type PublicActivity } from "@coco/contracts";
+import { routeAdventures } from "./route-adventures.js";
 
 type Adventure = {
   id: string;
@@ -6,6 +7,7 @@ type Adventure = {
   title: string;
   description: string;
   activities: Activity[];
+  route?: { icon: string; color: string; stops: { name: string; icon: string; story: string }[] };
 };
 
 const definitions: Adventure[] = [
@@ -56,7 +58,7 @@ for (const adventure of definitions) {
   for (const activity of adventure.activities) activitySchema.parse(activity);
 }
 
-export const adventures = definitions;
+export const adventures: Adventure[] = [...definitions, ...routeAdventures];
 const levelVariants: Record<string, [Partial<Activity>, Partial<Activity>]> = {
   "bosque-1": [
     { prompt: "Coco encuentra 7 manzanas y después 5 más. ¿Cuántas tiene?", visual: ["🍎", "🍎", "🍎", "🍎", "🍎", "🍎", "🍎", "➕", "🍎", "🍎", "🍎", "🍎", "🍎"], options: ["11", "12", "13"], answer: "12", hint: "Empieza en siete y cuenta cinco más.", explanation: "Siete más cinco son doce." },
@@ -101,7 +103,9 @@ export function activitiesForLevel(adventureId: string, level: number): Activity
   if (!adventure) return [];
   return adventure.activities.map((activity) => activitySchema.parse({
     ...activity,
-    ...(level > 1 ? levelVariants[activity.id]?.[level - 2] : {}),
+    ...(adventure.route
+      ? { options: level === 1 ? activity.options.filter((option) => option === activity.answer || option === activity.options.find((item) => item !== activity.answer)) : level === 3 ? [...activity.options, "No se puede saber"] : activity.options }
+      : level > 1 ? levelVariants[activity.id]?.[level - 2] : {}),
   }));
 }
 
@@ -112,6 +116,7 @@ export const worlds = [
   { id: "mathematics", title: "Matemáticas", icon: "🔢", color: "peach", description: "Números y tesoros" },
   { id: "reading", title: "Lectura", icon: "📚", color: "mint", description: "Palabras y cuentos" },
   { id: "english", title: "Inglés", icon: "🌈", color: "blue", description: "Words and colors" },
+  { id: "science", title: "Naturaleza", icon: "🌱", color: "mint", description: "Animales, plantas y descubrimientos" },
 ];
 
 export function publicActivity(activity: Activity): PublicActivity {

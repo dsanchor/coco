@@ -30,6 +30,39 @@ test("una familia crea un perfil y completa una aventura", async ({ page }) => {
   await expect(page.getByText(/51/)).toBeVisible();
 });
 
+test("una ruta avanza entre paradas y continúa donde se dejó", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/familia");
+  await page.getByLabel("PIN parental").fill("123456");
+  await page.getByRole("button", { name: "Desbloquear" }).click();
+  await page.getByLabel("Nuevo perfil").fill("Viajera de prueba");
+  await page.locator("#new-level").selectOption("2");
+  await page.getByRole("button", { name: "Añadir" }).click();
+  await page.getByRole("link", { name: "← Volver" }).click();
+  await page.getByRole("button", { name: /Viajera de prueba/ }).click();
+  await page.getByRole("link", { name: /El río luminoso/ }).first().click();
+  await expect(page.getByRole("region", { name: /Camino de El río luminoso/ })).toBeVisible();
+  await expect(page.getByText("Parada 1 de 6")).toBeVisible();
+  const challenges = [
+    { answer: "5", coco: "Coco aventurera con mochila y brújula" },
+    { answer: "Un puente", coco: "Coco detective con lupa" },
+    { answer: "Green", coco: "Coco astronauta" },
+    { answer: "Agua y luz", coco: "Coco científica" },
+  ];
+  for (const { answer, coco } of challenges) {
+    const image = page.getByRole("img", { name: coco });
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: answer, exact: true }).click();
+    await page.getByRole("button", { name: /Continuar/ }).click();
+  }
+  await expect(page.getByText("Parada 2 de 6")).toBeVisible();
+  await page.getByRole("link", { name: /Volver a los mundos/ }).click();
+  await page.getByRole("link", { name: /El río luminoso/ }).first().click();
+  await expect(page.getByText("Parada 2 de 6")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /7 hojas/ })).toBeVisible();
+});
+
 for (const width of [320, 768, 1366]) {
   test(`la navegación y una aventura se adaptan a ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

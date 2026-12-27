@@ -21,8 +21,12 @@ fi
 [[ "$COCO_PREFIX" =~ ^[a-z][a-z0-9]{2,9}$ ]] || { echo "Invalid COCO_PREFIX" >&2; exit 1; }
 [[ "$PARENT_PIN" =~ ^[0-9]{6,12}$ ]] || { echo "PARENT_PIN must contain 6-12 digits" >&2; exit 1; }
 [[ "$PROXY_SHARED_SECRET" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || { echo "PROXY_SHARED_SECRET must contain 32-128 URL-safe characters" >&2; exit 1; }
-if [[ -n "${AZURE_SPEECH_KEY:-}" && -z "${AZURE_SPEECH_REGION:-}" ]] || [[ -z "${AZURE_SPEECH_KEY:-}" && -n "${AZURE_SPEECH_REGION:-}" ]]; then
-  echo "Set both AZURE_SPEECH_KEY and AZURE_SPEECH_REGION, or neither." >&2
+use_existing_speech="${USE_EXISTING_SPEECH_SECRET:-false}"
+[[ "$use_existing_speech" == true || "$use_existing_speech" == false ]] || { echo "USE_EXISTING_SPEECH_SECRET must be true or false." >&2; exit 1; }
+if [[ "$use_existing_speech" == true && ( -z "${AZURE_SPEECH_REGION:-}" || -n "${AZURE_SPEECH_KEY:-}" ) ]] ||
+   [[ "$use_existing_speech" == false && -n "${AZURE_SPEECH_KEY:-}" && -z "${AZURE_SPEECH_REGION:-}" ]] ||
+   [[ "$use_existing_speech" == false && -z "${AZURE_SPEECH_KEY:-}" && -n "${AZURE_SPEECH_REGION:-}" ]]; then
+  echo "Set a Speech region with either AZURE_SPEECH_KEY or USE_EXISTING_SPEECH_SECRET=true, or leave both unset." >&2
   exit 1
 fi
 
@@ -36,6 +40,7 @@ trap 'rm -f -- "$param_file"' EXIT
 export COCO_PREFIX AZURE_LOCATION ENTRA_TENANT_ID ENTRA_CLIENT_ID ENTRA_CLIENT_SECRET
 export ALLOWED_PRINCIPAL_IDS PARENT_PIN PROXY_SHARED_SECRET
 export GHCR_API_IMAGE GHCR_WEB_IMAGE
+export USE_EXISTING_SPEECH_SECRET="$use_existing_speech"
 python3 - "$param_file" <<'PY'
 import json, os, sys
 
@@ -51,6 +56,7 @@ values = {
     "proxySharedSecret": env["PROXY_SHARED_SECRET"],
     "speechKey": env.get("AZURE_SPEECH_KEY", ""),
     "speechRegion": env.get("AZURE_SPEECH_REGION", ""),
+    "useExistingSpeechSecret": env["USE_EXISTING_SPEECH_SECRET"] == "true",
     "apiImage": env.get("GHCR_API_IMAGE", ""),
     "webImage": env.get("GHCR_WEB_IMAGE", ""),
 }

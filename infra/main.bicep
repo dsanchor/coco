@@ -27,9 +27,11 @@ param proxySharedSecret string
 @secure()
 param speechKey string = ''
 param speechRegion string = ''
+param useExistingSpeechSecret bool = false
 
 var suffix = uniqueString(resourceGroup().id, prefix)
 var useExternalImages = !empty(apiImage) && !empty(webImage)
+var speechEnabled = !empty(speechRegion) && (useExistingSpeechSecret || !empty(speechKey))
 var registryName = '${prefix}${suffix}'
 var vaultName = '${prefix}-${take(suffix, 10)}-kv'
 var cosmosName = '${prefix}-${take(suffix, 10)}-cosmos'
@@ -193,7 +195,7 @@ resource authSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   name: 'entra-client-secret'
   properties: { value: entraClientSecret }
 }
-resource speechSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(speechKey) && !empty(speechRegion)) {
+resource speechSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (speechEnabled && !useExistingSpeechSecret) {
   parent: vault
   name: 'speech-key'
   properties: { value: speechKey }
@@ -211,8 +213,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
       secrets: concat([
         { name: 'parent-pin', keyVaultUrl: pinSecret.properties.secretUri, identity: identity.id }
         { name: 'proxy-secret', keyVaultUrl: proxySecret.properties.secretUri, identity: identity.id }
-      ], !empty(speechKey) && !empty(speechRegion) ? [
-        { name: 'speech-key', keyVaultUrl: speechSecret!.properties.secretUri, identity: identity.id }
+      ], speechEnabled ? [
+        { name: 'speech-key', keyVaultUrl: useExistingSpeechSecret ? '${vault.properties.vaultUri}secrets/speech-key' : speechSecret!.properties.secretUri, identity: identity.id }
       ] : [])
     }
     template: {
@@ -227,7 +229,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
           { name: 'PROXY_SHARED_SECRET', secretRef: 'proxy-secret' }
           { name: 'ALLOWED_PRINCIPAL_IDS', value: join(allowedPrincipalIds, ',') }
           { name: 'APP_ORIGIN', value: webOrigin }
-        ], !empty(speechKey) && !empty(speechRegion) ? [
+        ], speechEnabled ? [
           { name: 'AZURE_SPEECH_KEY', secretRef: 'speech-key' }
           { name: 'AZURE_SPEECH_REGION', value: speechRegion }
         ] : [])

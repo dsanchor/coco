@@ -75,6 +75,27 @@ describe("API y progreso", () => {
     const saved = await store.get(`profile:${profile.id}`);
     expect(saved?.stars).toBe(1);
   });
+  it("guarda las paradas de una ruta y permite completar su reto final", async () => {
+    const { store, file } = await setup();
+    const { createProfile, startGame, answerGame } = await import("./game.js");
+    const { activitiesForLevel } = await import("./content.js");
+    const profile = await createProfile(store, "Perfil de prueba", 2);
+    const game = await startGame(store, profile.id, "rio-luminoso");
+    const activities = activitiesForLevel("rio-luminoso", 2);
+    for (const [index, activity] of activities.entries()) {
+      const result = await answerGame(store, game!.id, { mutationId: randomUUID(), activityId: activity.id, answer: activity.answer });
+      expect(typeof result === "object" && result.correct).toBe(true);
+      if (index === 3) {
+        const resumed = await startGame(new LocalFileStore(file), profile.id, "rio-luminoso");
+        expect(resumed?.step).toBe(4);
+        expect(resumed?.activity?.id).toBe(activities[4].id);
+      }
+    }
+    const finished = await startGame(store, profile.id, "rio-luminoso");
+    expect(finished?.completedAt).toBeTruthy();
+    expect(finished?.activity).toBeNull();
+    expect((await store.get(`profile:${profile.id}`))?.stars).toBe(1);
+  });
 });
 
 import { afterAll } from "vitest";

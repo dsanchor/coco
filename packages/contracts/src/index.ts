@@ -3,7 +3,7 @@ import { z } from "zod";
 export const activitySchema = z.object({
   id: z.string().min(1),
   type: z.enum(["multiple_choice", "math_visual", "ordering"]),
-  subject: z.enum(["mathematics", "reading", "english"]),
+  subject: z.enum(["mathematics", "reading", "english", "science"]),
   prompt: z.string().min(1),
   instruction: z.string().optional(),
   visual: z.array(z.string()).optional(),

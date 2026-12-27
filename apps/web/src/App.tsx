@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api, post, type Activity, type Adventure, type Feedback, type Game, type Profile, type Progress, type World } from "./api";
 import { speak } from "./voice";
 
-const coco = "/coco.png";
+const cocoVariants = {
+  scientist: { src: "/coco.png", alt: "Coco científica" },
+  adventurer: { src: "/coco-adventurer.webp", alt: "Coco aventurera con mochila y brújula" },
+  astronaut: { src: "/coco-astronaut.webp", alt: "Coco astronauta" },
+  detective: { src: "/coco-detective.webp", alt: "Coco detective con lupa" },
+} as const;
+type CocoVariant = keyof typeof cocoVariants;
+const cocoForSubject: Record<string, CocoVariant> = {
+  mathematics: "adventurer",
+  reading: "detective",
+  english: "astronaut",
+  science: "scientist",
+};
 const profileKey = "coco-profile";
 
 function useProfiles() {
@@ -19,14 +31,14 @@ function useProfiles() {
 function Layout({ children, focused = false }: { children: React.ReactNode; focused?: boolean }) {
   return <div className={`app-shell${focused ? " focus-shell" : ""}`}><header className="topbar"><Link className="brand" to="/">CO<span>CO</span><small> ✦ aventuras</small></Link>{!focused && <nav><Link to="/perfiles">Cambiar jugador</Link><Link to="/familia">🔒 Familia</Link></nav>}</header>{children}{!focused && <footer>Hecho para explorar, imaginar y aprender ✨</footer>}</div>;
 }
-function Coco({ className = "" }: { className?: string }) {
-  return <img className={`coco ${className}`} src={coco} alt="Coco, una simpática capibara científica" />;
+function Coco({ className = "", variant = "scientist" }: { className?: string; variant?: CocoVariant }) {
+  return <img className={`coco ${className}`} src={cocoVariants[variant].src} alt={cocoVariants[variant].alt} />;
 }
 function ErrorNote({ error }: { error: string }) {
   return error ? <p className="notice error" role="alert">{error}</p> : null;
 }
 function Welcome() {
-  return <Layout><main className="hero"><div className="hero-copy"><span className="eyebrow">✦ UN MUNDO POR DESCUBRIR ✦</span><h1>¡Hola! Soy <em>Coco</em></h1><p>¿Preparada para vivir una aventura? Vamos a jugar, descubrir y aprender algo nuevo.</p><Link className="button primary" to="/perfiles">¡Vamos a jugar! <span>→</span></Link><div className="hero-badges"><span>⭐ Grandes descubrimientos</span><span>💜 A tu ritmo</span></div></div><div className="hero-art"><div className="art-glow" /><Coco /><span className="float star">✦</span><span className="float planet">🪐</span><span className="float sparkle">✧</span></div></main></Layout>;
+  return <Layout><main className="hero"><div className="hero-copy"><span className="eyebrow">✦ UN MUNDO POR DESCUBRIR ✦</span><h1>¡Hola! Soy <em>Coco</em></h1><p>¿Preparada para vivir una aventura? Vamos a jugar, descubrir y aprender algo nuevo.</p><Link className="button primary" to="/perfiles">¡Vamos a jugar! <span>→</span></Link><div className="hero-badges"><span>⭐ Grandes descubrimientos</span><span>💜 A tu ritmo</span></div></div><div className="hero-art"><div className="art-glow" /><Coco variant="astronaut" /><span className="float star">✦</span><span className="float planet">🪐</span><span className="float sparkle">✧</span></div></main></Layout>;
 }
 function Profiles() {
   const { profiles, error } = useProfiles();
@@ -42,7 +54,28 @@ function Worlds() {
   const [error, setError] = useState("");
   useEffect(() => { Promise.all([api<World[]>("/worlds"), api<Adventure[]>("/adventures")]).then(([w, a]) => { setWorlds(w); setAdventures(a); }).catch((e) => setError(e.message)); }, []);
   if (!sessionStorage.getItem(profileKey)) return <Profiles />;
-  return <Layout><main className="page dashboard"><div className="dashboard-hello"><div><span className="eyebrow">✦ TU AVENTURA EMPIEZA AQUÍ</span><h1>¡Hola{profile ? `, ${profile.name}` : ""}!</h1><p>¿Qué descubriremos hoy?</p></div><div className="stats"><span>⚡ <b>{profile?.xp ?? 0}</b> XP</span><span>⭐ <b>{profile?.stars ?? 0}</b></span><span>🚀 Nivel <b>{Math.floor((profile?.xp ?? 0) / 100) + 1}</b></span></div></div><ErrorNote error={error} /><section className="featured"><div><span className="pill">AVENTURA DESTACADA</span><h2>El bosque misterioso</h2><p>¡Un tesoro nos espera! Ayuda a Coco a resolver las pistas.</p><Link className="button light" to="/aventura/bosque">Explorar aventura →</Link></div><Coco /></section><div className="section-title"><div><span className="eyebrow">ELIGE TU PRÓXIMA PARADA</span><h2>Explora los mundos</h2></div><span>¡Hay mucho por descubrir! ✨</span></div><div className="world-grid">{worlds.map((world) => { const adventure = adventures.find((item) => item.world === world.id); return <Link key={world.id} className={`world-card ${world.color}`} to={`/aventura/${adventure?.id ?? ""}`}><span className="world-icon">{world.icon}</span><h3>{world.title}</h3><p>{world.description}</p><span className="world-action">¡Explorar! →</span></Link>; })}</div></main></Layout>;
+  return <Layout><main className="page dashboard"><div className="dashboard-hello"><div><span className="eyebrow">✦ TU AVENTURA EMPIEZA AQUÍ</span><h1>¡Hola{profile ? `, ${profile.name}` : ""}!</h1><p>¿Qué descubriremos hoy?</p></div><div className="stats"><span>⚡ <b>{profile?.xp ?? 0}</b> XP</span><span>⭐ <b>{profile?.stars ?? 0}</b></span><span>🚀 Nivel <b>{Math.floor((profile?.xp ?? 0) / 100) + 1}</b></span></div></div><ErrorNote error={error} /><section className="featured"><div><span className="pill">AVENTURA DESTACADA</span><h2>El bosque misterioso</h2><p>¡Un tesoro nos espera! Ayuda a Coco a resolver las pistas.</p><Link className="button light" to="/aventura/bosque">Explorar aventura →</Link></div><Coco variant="adventurer" /></section>
+    <div className="section-title"><div><span className="eyebrow">UN CAMINO LLENO DE SORPRESAS</span><h2>Elige tu viaje</h2></div></div>
+    <div className="world-grid">{adventures.filter((adventure) => adventure.route).map((adventure) => <Link key={adventure.id} className={`world-card route-card ${adventure.route!.color}`} to={`/aventura/${adventure.id}`}><span className="world-icon">{adventure.route!.icon}</span><h3>{adventure.title}</h3><p>{adventure.description}</p><span className="route-preview" aria-hidden="true">{adventure.route!.stops.map((stop) => stop.icon).join(" · ")}</span><span className="world-action">¡Comenzar el viaje! →</span></Link>)}</div>
+    <div className="section-title"><div><span className="eyebrow">ELIGE TU PRÓXIMA PARADA</span><h2>Explora los mundos</h2></div><span>¡Hay mucho por descubrir! ✨</span></div><div className="world-grid">{worlds.map((world) => { const adventure = adventures.find((item) => item.world === world.id); return <Link key={world.id} className={`world-card ${world.color}`} to={`/aventura/${adventure?.id ?? ""}`}><span className="world-icon">{world.icon}</span><h3>{world.title}</h3><p>{world.description}</p><span className="world-action">¡Explorar! →</span></Link>; })}</div></main></Layout>;
+}
+function RouteMap({ adventure, step, finished }: { adventure: Adventure; step: number; finished: boolean }) {
+  const route = adventure.route!;
+  const current = finished ? route.stops.length : Math.min(Math.floor(step / 4), route.stops.length - 1);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    const marker = scroll?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (scroll && marker) scroll.scrollTo({ left: Math.max(0, marker.offsetLeft - (scroll.clientWidth - marker.offsetWidth) / 2), behavior: "auto" });
+  }, [current]);
+  return <section className="route-map" aria-label={`Camino de ${adventure.title}`}>
+    <div className="route-map-heading"><div><span className="eyebrow">TU CAMINO</span><strong>{adventure.title}</strong></div><span>{finished ? "¡Viaje completado!" : `Parada ${current + 1} de ${route.stops.length}`}</span></div>
+    <div className="route-scroll" ref={scrollRef}><div className="route-canvas">
+      <svg className="route-landscape" viewBox="0 0 1000 126" preserveAspectRatio="none" aria-hidden="true"><path className="route-hills" d="M0 92 Q90 30 180 95 Q260 52 330 95 Q430 24 530 95 Q640 48 710 95 Q800 20 890 95 Q950 68 1000 92 V126 H0 Z" /><path className="route-path" d="M83 29 C140 29 190 51 250 51 S355 29 417 29 S520 51 583 51 S685 29 750 29 S855 51 917 51" /></svg>
+      <ol className="route-stops">{route.stops.map((stop, index) => <li key={stop.name} className={`route-stop ${index < current ? "visited" : index === current ? "current" : "upcoming"}`} aria-current={index === current ? "step" : undefined}><span className="route-stop-icon" aria-hidden="true">{stop.icon}{index === current && <span className="route-marker">✦</span>}</span><span>{stop.name}</span><small>{index < current ? "✓ Visitada" : index === current ? "Aquí estás" : "Por descubrir"}</small></li>)}</ol>
+    </div></div>
+    {!finished && <p className="route-story">{route.stops[current].story}</p>}
+  </section>;
 }
 function ActivityView({ activity, onAnswer, disabled }: { activity: Activity; onAnswer: (answer: string | string[]) => void; disabled: boolean }) {
   const [ordering, setOrdering] = useState<string[]>([]);
@@ -59,7 +92,9 @@ function AdventurePage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [adventure, setAdventure] = useState<Adventure | null>(null);
   useEffect(() => { if (!profileId || !id) return; post<Game>("/game-sessions", { profileId, adventureId: id }).then(setGame).catch((e) => setError(e.message)); }, [profileId, id]);
+  useEffect(() => { if (!id) return; setAdventure(null); api<Adventure[]>("/adventures").then((items) => setAdventure(items.find((item) => item.id === id) ?? null)).catch(() => setAdventure(null)); }, [id]);
   async function answer(value: string | string[]) {
     if (!game?.activity || busy) return;
     setBusy(true); setError("");
@@ -75,7 +110,7 @@ function AdventurePage() {
   if (error && !game) return <Layout><main className="page"><ErrorNote error={error} /><Link to="/mundos">Volver a los mundos</Link></main></Layout>;
   if (!game) return <Layout><main className="page">Preparando tu aventura... ✨</main></Layout>;
   const finished = !game.activity || (feedback?.completed ?? false);
-  return <Layout focused><main className="page game-page"><Link className="back" to="/mundos">← Volver a los mundos</Link><div className="game-progress"><span>Tu aventura</span><strong>{Math.min(game.step + 1, game.total)} / {game.total}</strong><div className="progress-track"><div style={{ width: `${(game.step / game.total) * 100}%` }} /></div></div>{finished ? <div className="finish-card"><Coco /><div><span className="eyebrow">¡AVENTURA COMPLETADA!</span><h1>¡Lo has conseguido! 🎉</h1><p>Tu curiosidad y tu esfuerzo te han llevado hasta el final. Si quieres, ahora puedes descansar un poquito.</p><div className="prize">⭐ ¡Una aventura para recordar!</div><ErrorNote error={error} /><div className="actions"><Link className="button primary" to="/mundos">Seguir explorando →</Link><button className="button secondary" onClick={() => void restart()}>Volver a jugar</button></div></div></div> : <div className="game-card"><div className="game-coco"><Coco /><div className="speech-bubble">¡Vamos paso a paso, tú puedes!</div></div><div className="challenge"><span className="eyebrow">✦ UN NUEVO RETO</span><h1>{game.activity!.prompt}</h1>{profile?.voiceEnabled && <button className="sound-button" onClick={() => void speak(game.activity!.prompt, game.activity!.subject === "english" ? "en-US" : "es-ES")}>🔊 Escuchar</button>}{game.activity!.visual && <div className="visual" aria-label="Pistas visuales">{game.activity!.visual.map((item, index) => <span key={index}>{item}</span>)}</div>}<ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback} /><ErrorNote error={error} />{feedback && <div className={`feedback ${feedback.correct ? "correct" : "try-again"}`} role="status"><strong>{feedback.correct ? "¡Genial! 🌟" : "¡Buen intento! 💜"}</strong><p>{feedback.message} {feedback.hint}</p>{feedback.earned > 0 && <small>+{feedback.earned} XP por tu esfuerzo</small>}<button className="button primary" onClick={next}>{feedback.correct ? "Continuar →" : "Intentarlo otra vez"}</button></div>}</div></div>}</main></Layout>;
+  return <Layout focused><main className="page game-page"><Link className="back" to="/mundos">← Volver a los mundos</Link>{adventure?.route && <RouteMap adventure={adventure} step={game.step} finished={finished} />}<div className="game-progress"><span>Tu aventura</span><strong>{Math.min(game.step + 1, game.total)} / {game.total}</strong><div className="progress-track"><div style={{ width: `${(game.step / game.total) * 100}%` }} /></div></div>{finished ? <div className="finish-card"><Coco variant="adventurer" /><div><span className="eyebrow">¡AVENTURA COMPLETADA!</span><h1>¡Lo has conseguido! 🎉</h1><p>Tu curiosidad y tu esfuerzo te han llevado hasta el final. Si quieres, ahora puedes descansar un poquito.</p><div className="prize">⭐ ¡Una aventura para recordar!</div><ErrorNote error={error} /><div className="actions"><Link className="button primary" to="/mundos">Seguir explorando →</Link><button className="button secondary" onClick={() => void restart()}>Volver a jugar</button></div></div></div> : <div className="game-card"><div className="game-coco"><Coco variant={cocoForSubject[game.activity!.subject] ?? "adventurer"} /><div className="speech-bubble">¡Vamos paso a paso, tú puedes!</div></div><div className="challenge"><span className="eyebrow">{adventure?.route && game.step === game.total - 1 ? "✦ GRAN RETO FINAL" : "✦ UN NUEVO RETO"}</span><h1>{game.activity!.prompt}</h1>{profile?.voiceEnabled && <button className="sound-button" onClick={() => void speak(game.activity!.prompt, game.activity!.subject === "english" ? "en-US" : "es-ES")}>🔊 Escuchar</button>}{game.activity!.visual && <div className="visual" aria-label="Pistas visuales">{game.activity!.visual.map((item, index) => <span key={index}>{item}</span>)}</div>}<ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback} /><ErrorNote error={error} />{feedback && <div className={`feedback ${feedback.correct ? "correct" : "try-again"}`} role="status"><strong>{feedback.correct ? "¡Genial! 🌟" : "¡Buen intento! 💜"}</strong><p>{feedback.message} {feedback.hint}</p>{adventure?.route && feedback.correct && !feedback.completed && feedback.step % 4 === 0 && <p>¡Has llegado a una nueva parada! Puedes descansar y volver cuando quieras.</p>}{feedback.earned > 0 && <small>+{feedback.earned} XP por tu esfuerzo</small>}<button className="button primary" onClick={next}>{feedback.correct ? "Continuar →" : "Intentarlo otra vez"}</button></div>}</div></div>}</main></Layout>;
 }
 function Parent() {
   const { profiles, refresh, error: profileError } = useProfiles();

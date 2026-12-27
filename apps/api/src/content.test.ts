@@ -24,4 +24,18 @@ describe("contenido por nivel", () => {
     expect(isCorrect(activity, [...activity.options])).toBe(false);
     expect(isCorrect(activity, ["Coco", "lee", "un", "libro"])).toBe(true);
   });
+  it("incluye cuatro materias y un reto final en cada viaje", () => {
+    const routes = adventures.filter((adventure) => adventure.route);
+    expect(routes).toHaveLength(3);
+    for (const adventure of routes) {
+      expect(adventure.route!.stops).toHaveLength(6);
+      expect(adventure.activities).toHaveLength(21);
+      expect(new Set(adventure.activities.map((activity) => activity.id)).size).toBe(21);
+      expect(new Set(adventure.activities.map((activity) => activity.options.indexOf(activity.answer as string))).size).toBeGreaterThan(1);
+      for (const subject of ["mathematics", "reading", "english", "science"]) {
+        expect(adventure.activities.slice(0, 20).filter((activity) => activity.subject === subject)).toHaveLength(5);
+      }
+      expect(adventure.activities[20].prompt).toContain("Reto final");
+    }
+  });
 });

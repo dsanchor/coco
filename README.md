@@ -1,12 +1,18 @@
 # COCO · El universo de las aventuras
 
-Aplicación educativa con aventuras de Matemáticas, Lectura e Inglés. Esta
+Aplicación educativa con aventuras de Matemáticas, Lectura, Inglés y Naturaleza. Esta
 primera entrega incluye perfiles, tres niveles educativos orientativos,
 recompensas, progreso persistente, narración opcional y un panel familiar.
 Los retos presentan una actividad cada vez, con navegación reducida, sin
 cronómetro ni sonidos automáticos, y permiten salir y retomar el progreso.
 La imagen original de Coco está en `images/`; las copias usadas por la PWA
 están en `apps/web/public/`.
+
+Los viajes por el río, la isla y la montaña incluyen cinco paradas de cuatro
+retos intercalados y un reto final. Cada uno contiene al menos cinco actividades
+por materia. El progreso se guarda tras cada respuesta y se puede reanudar.
+Para estos viajes, el nivel modifica el número de opciones; el contenido está
+orientado principalmente al nivel de 6–7 años.
 
 Las siguientes fases, incluida la generación de aventuras a partir de una
 imagen de una tarea, están descritas en [docs/roadmap.md](docs/roadmap.md).
@@ -47,7 +53,8 @@ El uso de un emulador requiere configurar su certificado de confianza.
 ### Voz
 
 Si se definen `AZURE_SPEECH_KEY` y `AZURE_SPEECH_REGION` en el backend,
-las peticiones de narración se realizan a Azure AI Speech. En caso contrario
+las peticiones de narración se realizan a Azure AI Speech con las voces
+neurales `es-ES-ElviraNeural` y `en-US-JennyNeural`. En caso contrario
 o si falla el servicio, se intenta usar la síntesis del navegador. La voz se
 puede desactivar por perfil y el juego sigue disponible sin ella. El MVP no
 implementa reconocimiento de voz ni conversación hablada.
@@ -173,3 +180,26 @@ El despliegue actual usa endpoints públicos de Azure para Cosmos DB, Key Vault
 y Blob Storage, con identidad/RBAC y TLS; no crea endpoints privados ni una
 VNet. Antes de usar datos reales, revisa la conectividad, copias de seguridad,
 costes, retención y configuración de seguridad de la suscripción.
+
+### Aprovisionar Azure Speech
+
+Para crear un recurso Speech independiente y guardar su clave en el Key Vault
+existente, configura el grupo, prefijo y región de Speech:
+
+```bash
+export AZURE_RESOURCE_GROUP="<grupo>"
+export COCO_PREFIX="<prefijo>"
+export AZURE_KEY_VAULT_NAME="<key-vault>"
+export AZURE_SPEECH_REGION="francecentral"
+export AZURE_SPEECH_SKU="F0"
+./scripts/deploy-speech.sh
+export USE_EXISTING_SPEECH_SECRET=true
+./scripts/deploy.sh
+```
+
+`F0` es gratuito dentro de sus cuotas y está sujeto a disponibilidad; `S0`
+es la alternativa de pago por uso. Consulta los límites y precios actuales en
+la [página de precios de Speech](https://azure.microsoft.com/pricing/details/cognitive-services/speech-services/).
+La región de Speech puede ser distinta de la aplicación: por ejemplo, la
+síntesis neuronal independiente no está disponible en Spain Central. La voz
+neuronal estándar se procesa en la región del recurso.
