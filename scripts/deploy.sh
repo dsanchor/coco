@@ -14,6 +14,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${PARENT_PIN:?Define PARENT_PIN (6-12 digits)}"
 : "${PROXY_SHARED_SECRET:?Define PROXY_SHARED_SECRET (at least 32 characters)}"
 
+if [[ -n "${GHCR_API_IMAGE:-}" || -n "${GHCR_WEB_IMAGE:-}" ]]; then
+  [[ "${GHCR_API_IMAGE:-}" =~ ^ghcr\.io/[a-z0-9._/-]+(@sha256:[a-f0-9]{64}|:[a-zA-Z0-9_.-]+)$ ]] || { echo "Invalid GHCR_API_IMAGE" >&2; exit 1; }
+  [[ "${GHCR_WEB_IMAGE:-}" =~ ^ghcr\.io/[a-z0-9._/-]+(@sha256:[a-f0-9]{64}|:[a-zA-Z0-9_.-]+)$ ]] || { echo "Invalid GHCR_WEB_IMAGE" >&2; exit 1; }
+fi
 [[ "$COCO_PREFIX" =~ ^[a-z][a-z0-9]{2,9}$ ]] || { echo "Invalid COCO_PREFIX" >&2; exit 1; }
 [[ "$PARENT_PIN" =~ ^[0-9]{6,12}$ ]] || { echo "PARENT_PIN must contain 6-12 digits" >&2; exit 1; }
 [[ "$PROXY_SHARED_SECRET" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || { echo "PROXY_SHARED_SECRET must contain 32-128 URL-safe characters" >&2; exit 1; }
@@ -31,6 +35,7 @@ param_file="$(mktemp)"
 trap 'rm -f -- "$param_file"' EXIT
 export COCO_PREFIX AZURE_LOCATION ENTRA_TENANT_ID ENTRA_CLIENT_ID ENTRA_CLIENT_SECRET
 export ALLOWED_PRINCIPAL_IDS PARENT_PIN PROXY_SHARED_SECRET
+export GHCR_API_IMAGE GHCR_WEB_IMAGE
 python3 - "$param_file" <<'PY'
 import json, os, sys
 
@@ -46,6 +51,8 @@ values = {
     "proxySharedSecret": env["PROXY_SHARED_SECRET"],
     "speechKey": env.get("AZURE_SPEECH_KEY", ""),
     "speechRegion": env.get("AZURE_SPEECH_REGION", ""),
+    "apiImage": env.get("GHCR_API_IMAGE", ""),
+    "webImage": env.get("GHCR_WEB_IMAGE", ""),
 }
 if not values["allowedPrincipalIds"]:
     raise SystemExit("At least one principal ID is required")
@@ -61,9 +68,13 @@ az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-f
 registry="$(az deployment group show --resource-group "$AZURE_RESOURCE_GROUP" --name main --query 'properties.outputs.registry.value' -o tsv)"
 callback="$(az deployment group show --resource-group "$AZURE_RESOURCE_GROUP" --name main --query 'properties.outputs.callbackUrl.value' -o tsv)"
 
-echo "Building container images in Azure Container Registry..."
-az acr build --registry "$registry" --image "coco-api:$tag" --file "$root/apps/api/Dockerfile" "$root" --output none
-az acr build --registry "$registry" --image "coco-web:$tag" --file "$root/apps/web/Dockerfile" "$root" --output none
+if [[ -z "${GHCR_API_IMAGE:-}" ]]; then
+  echo "Building container images in Azure Container Registry..."
+  az acr build --registry "$registry" --image "coco-api:$tag" --file "$root/apps/api/Dockerfile" "$root" --output none
+  az acr build --registry "$registry" --image "coco-web:$tag" --file "$root/apps/web/Dockerfile" "$root" --output none
+else
+  echo "Using public container images from GitHub Container Registry..."
+fi
 
 echo "Creating internal-only apps and Easy Auth configuration..."
 az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file "$root/infra/main.bicep" \

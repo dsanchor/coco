@@ -8,6 +8,10 @@ param location string = resourceGroup().location
 param deployApps bool = false
 param webExternal bool = false
 param imageTag string = 'latest'
+@description('Optional public GHCR image reference for the API, including its tag or digest.')
+param apiImage string = ''
+@description('Optional public GHCR image reference for the web app, including its tag or digest.')
+param webImage string = ''
 param tenantId string
 param entraClientId string
 @description('Object IDs allowed to access the family application.')
@@ -25,6 +29,7 @@ param speechKey string = ''
 param speechRegion string = ''
 
 var suffix = uniqueString(resourceGroup().id, prefix)
+var useExternalImages = !empty(apiImage) && !empty(webImage)
 var registryName = '${prefix}${suffix}'
 var vaultName = '${prefix}-${take(suffix, 10)}-kv'
 var cosmosName = '${prefix}-${take(suffix, 10)}-cosmos'
@@ -41,14 +46,14 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
   location: location
 }
 
-resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = if (!useExternalImages) {
   name: registryName
   location: location
   sku: { name: 'Basic' }
   properties: { adminUserEnabled: false }
 }
 
-resource registryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource registryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!useExternalImages) {
   name: guid(registry.id, identity.id, acrPullRole)
   scope: registry
   properties: {
@@ -162,6 +167,7 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: environmentName
   location: location
   properties: {
+    peerTrafficConfiguration: { encryption: { enabled: true } }
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
@@ -201,7 +207,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
     managedEnvironmentId: environment.id
     configuration: {
       ingress: { external: false, targetPort: 3000, transport: 'auto', allowInsecure: false }
-      registries: [{ server: registry.properties.loginServer, identity: identity.id }]
+      registries: useExternalImages ? [] : [{ server: registry!.properties.loginServer, identity: identity.id }]
       secrets: concat([
         { name: 'parent-pin', keyVaultUrl: pinSecret.properties.secretUri, identity: identity.id }
         { name: 'proxy-secret', keyVaultUrl: proxySecret.properties.secretUri, identity: identity.id }
@@ -212,7 +218,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
     template: {
       containers: [{
         name: 'api'
-        image: '${registry.properties.loginServer}/coco-api:${imageTag}'
+        image: useExternalImages ? apiImage : '${registry!.properties.loginServer}/coco-api:${imageTag}'
         resources: { cpu: json('0.5'), memory: '1Gi' }
         env: concat([
           { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
@@ -230,7 +236,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
           { type: 'Readiness', httpGet: { path: '/health/ready', port: 3000 }, initialDelaySeconds: 10, periodSeconds: 10 }
         ]
       }]
-      scale: { minReplicas: 1, maxReplicas: 2 }
+      scale: { minReplicas: 0, maxReplicas: 1 }
     }
   }
   dependsOn: [registryPull, vaultReader, dataContainer, cosmosContributor]
@@ -244,27 +250,39 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
     managedEnvironmentId: environment.id
     configuration: {
       ingress: { external: webExternal, targetPort: 8080, transport: 'auto', allowInsecure: false }
-      registries: [{ server: registry.properties.loginServer, identity: identity.id }]
+      registries: useExternalImages ? [] : [{ server: registry!.properties.loginServer, identity: identity.id }]
       secrets: [
         { name: 'proxy-secret', keyVaultUrl: proxySecret.properties.secretUri, identity: identity.id }
         { name: 'entra-secret', keyVaultUrl: authSecret.properties.secretUri, identity: identity.id }
+#disable-next-line use-secure-value-for-secure-inputs
+        { name: 'nginx-template', value: loadTextContent('../apps/web/nginx.conf.template') }
       ]
     }
     template: {
       containers: [{
         name: 'web'
-        image: '${registry.properties.loginServer}/coco-web:${imageTag}'
+        image: useExternalImages ? webImage : '${registry!.properties.loginServer}/coco-web:${imageTag}'
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
-          { name: 'API_UPSTREAM', value: api!.properties.configuration.ingress.fqdn }
+          { name: 'API_UPSTREAM', value: api.name }
+          { name: 'NGINX_TEMPLATE_HASH', value: uniqueString(loadTextContent('../apps/web/nginx.conf.template')) }
           { name: 'PROXY_SHARED_SECRET', secretRef: 'proxy-secret' }
         ]
+        volumeMounts: [{ volumeName: 'nginx-template', mountPath: '/etc/nginx/templates' }]
         probes: [
           { type: 'Liveness', httpGet: { path: '/health/live', port: 8080 }, initialDelaySeconds: 10, periodSeconds: 15 }
-          { type: 'Readiness', httpGet: { path: '/health/ready', port: 8080 }, initialDelaySeconds: 5, periodSeconds: 10 }
+          {
+            type: 'Readiness'
+            httpGet: { path: '/health/ready', port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 10
+          }
         ]
       }]
-      scale: { minReplicas: 1, maxReplicas: 2 }
+      volumes: [{ name: 'nginx-template', storageType: 'Secret', secrets: [{ secretRef: 'nginx-template', path: 'default.conf.template' }] }]
+      scale: { minReplicas: 0, maxReplicas: 1 }
     }
   }
   dependsOn: [registryPull, vaultReader]
@@ -300,6 +318,6 @@ resource webAuth 'Microsoft.App/containerApps/authConfigs@2025-01-01' = if (depl
   }
 }
 
-output registry string = registry.name
+output registry string = useExternalImages ? '' : registry!.name
 output webUrl string = webOrigin
 output callbackUrl string = '${webOrigin}/.auth/login/aad/callback'

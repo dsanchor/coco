@@ -79,7 +79,8 @@ Cosmos ni una configuración real de Easy Auth.
 En Azure, la web y la API son Container Apps separadas. La web es pública
 mediante HTTPS y exige Easy Auth con Entra ID; la API tiene ingreso interno.
 El proxy de la web transmite la identidad validada y un secreto compartido a
-la API a través de HTTPS. La API verifica ambos y limita los usuarios a los
+la API por la red interna, con cifrado entre servicios habilitado en el
+entorno de Container Apps. La API verifica ambos y limita los usuarios a los
 identificadores configurados. El PIN protege adicionalmente la administración
 durante diez minutos; la familia puede bloquearla antes.
 
@@ -105,17 +106,32 @@ rama predeterminada también publica `latest`. El workflow usa `GITHUB_TOKEN`
 con permiso de escritura de paquetes, que debe estar habilitado en el
 repositorio. La visibilidad y el acceso a los paquetes se gestionan en GitHub.
 
-Esta publicación es independiente del script de despliegue de Azure, que
-construye y publica sus imágenes en Azure Container Registry.
+El script de despliegue de Azure construye en Azure Container Registry por
+defecto. Para usar imágenes **públicas** existentes de GHCR en su lugar,
+configura ambas variables antes de ejecutar el script:
+
+```bash
+export GHCR_API_IMAGE="ghcr.io/<propietario>/<repositorio>-api:<tag>"
+export GHCR_WEB_IMAGE="ghcr.io/<propietario>/<repositorio>-web:<tag>"
+```
+
+También se admiten referencias por digest (`@sha256:...`). En este modo no se
+crea un registro de contenedores de Azure ni se reconstruyen las imágenes.
 
 ## Despliegue en Azure
 
 **La plantilla y el script se validan sintácticamente; el despliegue real
 requiere comprobarlos en una suscripción y región concretas.** Los recursos
-incluyen ACR, dos Container Apps, Cosmos DB Serverless, Blob Storage privado,
+incluyen dos Container Apps, Cosmos DB Serverless, Blob Storage privado,
 Key Vault, Application Insights y Log Analytics. Cosmos se factura por uso,
 pero los demás recursos también pueden generar costes. Las Container Apps
-mantienen al menos una réplica cada una.
+escalan entre cero y una réplica cada una, por lo que el primer acceso tras un
+periodo de inactividad puede tardar más. ACR se crea solo si no se utilizan
+imágenes públicas de GHCR.
+
+La readiness probe de la web comprueba la salud de la API interna. Esta
+comprobación activa la API y la mantiene activa mientras haya una réplica web;
+si la API no está preparada, la web tampoco recibirá tráfico.
 
 1. Inicia sesión con `az login` y selecciona la suscripción con
    `az account set --subscription <suscripción>`.

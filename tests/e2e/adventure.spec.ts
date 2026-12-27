@@ -29,3 +29,35 @@ test("una familia crea un perfil y completa una aventura", async ({ page }) => {
   await expect(page.getByText("Exploradora")).toBeVisible();
   await expect(page.getByText(/51/)).toBeVisible();
 });
+
+for (const width of [320, 768, 1366]) {
+  test(`la navegación y una aventura se adaptan a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const assertControlsFit = async () => {
+      const clipped = await page.locator("a, button, input, select").evaluateAll((elements) =>
+        elements.filter((element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && (rect.left < -1 || rect.right > window.innerWidth + 1);
+        }).map((element) => element.textContent?.trim() || element.getAttribute("id")),
+      );
+      expect(clipped).toEqual([]);
+    };
+    await page.goto("/");
+    await assertControlsFit();
+    await page.getByRole("link", { name: /vamos a jugar/i }).click();
+    await page.getByRole("link", { name: /crear perfil/i }).click();
+    await page.getByLabel("PIN parental").fill("123456");
+    await page.getByRole("button", { name: "Desbloquear" }).click();
+    await assertControlsFit();
+    await page.getByLabel("Nuevo perfil").fill(`Exploradora ${width}`);
+    await page.getByRole("button", { name: "Añadir" }).click();
+    await expect(page.getByText(`Exploradora ${width}`)).toBeVisible();
+    await assertControlsFit();
+    await page.getByRole("link", { name: "← Volver" }).click();
+    await page.getByRole("button", { name: new RegExp(`Exploradora ${width}`) }).click();
+    await assertControlsFit();
+    await page.getByRole("link", { name: /Explorar aventura/ }).click();
+    await expect(page.getByRole("button", { name: "5", exact: true })).toBeVisible();
+    await assertControlsFit();
+  });
+}
