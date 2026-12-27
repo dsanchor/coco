@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { activitiesForLevel, adventures, isCorrect, publicActivity } from "./content.js";
+import { isCorrect, publicActivity } from "./content.js";
+import { resolveActivities, resolveAdventure } from "./drafts.js";
 import { household, type Doc, type Store } from "./store.js";
 
 export type Profile = Doc & { name: string; xp: number; stars: number; voiceEnabled: boolean; microphoneEnabled?: boolean; educationLevel: number; createdAt: string };
@@ -27,16 +28,19 @@ export async function updateProfile(store: Store, id: string, update: { voiceEna
 }
 export async function startGame(store: Store, profileId: string, adventureId: string) {
   const profile = await store.get<Profile>(profileDocumentId(profileId));
-  if (!profile || !adventures.some((adventure) => adventure.id === adventureId)) return null;
-  const id = gameDocumentId(profileId, adventureId, profile.educationLevel);
+  const adventure = await resolveAdventure(store, adventureId);
+  if (!profile || !adventure) return null;
+  const level = "educationLevel" in adventure && typeof adventure.educationLevel === "number" ? adventure.educationLevel : profile.educationLevel;
+  if (level !== profile.educationLevel) return null;
+  const id = gameDocumentId(profileId, adventureId, level);
   let game = await store.get<GameSession>(id);
   if (!game) {
-    const fresh: GameSession = { id, type: "game", householdId: household, profileId, adventureId, educationLevel: profile.educationLevel, step: 0, incorrectAttempts: 0, completedAt: null, firstCompletedAt: null, rewardGranted: false, updatedAt: new Date().toISOString() };
+    const fresh: GameSession = { id, type: "game", householdId: household, profileId, adventureId, educationLevel: level, step: 0, incorrectAttempts: 0, completedAt: null, firstCompletedAt: null, rewardGranted: false, updatedAt: new Date().toISOString() };
     if (await store.commit([{ kind: "create", doc: fresh }])) game = fresh;
     else game = await store.get<GameSession>(id);
   }
   if (!game) throw new Error("Unable to start game");
-  const activities = activitiesForLevel(adventureId, game.educationLevel);
+  const activities = await resolveActivities(store, adventureId, game.educationLevel);
   return { id: game.id, step: game.step, completedAt: game.completedAt, total: activities.length, activity: activities[game.step] ? publicActivity(activities[game.step]) : null };
 }
 export async function answerGame(store: Store, id: string, body: { mutationId: string; activityId: string; answer: string | string[] }): Promise<Feedback | "not_found" | "stale"> {
@@ -48,7 +52,7 @@ export async function answerGame(store: Store, id: string, body: { mutationId: s
     if (!game) return "not_found";
     const profile = await store.get<Profile>(profileDocumentId(game.profileId));
     if (!profile) return "not_found";
-    const activities = activitiesForLevel(game.adventureId, game.educationLevel);
+    const activities = await resolveActivities(store, game.adventureId, game.educationLevel);
     const activity = activities[game.step];
     if (!activity || activity.id !== body.activityId) return "stale";
     const correct = isCorrect(activity, body.answer);
@@ -76,7 +80,7 @@ export async function restartGame(store: Store, id: string) {
     if (!game.completedAt) return "incomplete";
     const next: GameSession = { ...game, step: 0, incorrectAttempts: 0, firstCompletedAt: game.firstCompletedAt ?? game.completedAt, rewardGranted: true, completedAt: null, updatedAt: new Date().toISOString() };
     if (await store.commit([{ kind: "replace", doc: next, etag: game._etag! }])) {
-      const activities = activitiesForLevel(game.adventureId, game.educationLevel);
+      const activities = await resolveActivities(store, game.adventureId, game.educationLevel);
       return { id: game.id, step: 0, completedAt: null, total: activities.length, activity: publicActivity(activities[0]) };
     }
   }

@@ -28,6 +28,12 @@ param proxySharedSecret string
 param speechKey string = ''
 param speechRegion string = ''
 param useExistingSpeechSecret bool = false
+@description('Optional Azure AI endpoint for adventure generation; grant the app identity inference access separately.')
+param adventureEndpoint string = ''
+@description('Optional deployed model name for adventure generation.')
+param adventureDeployment string = ''
+@description('Optional reasoning effort supported by the deployed adventure model.')
+param adventureReasoningEffort string = ''
 
 var suffix = uniqueString(resourceGroup().id, prefix)
 var useExternalImages = !empty(apiImage) && !empty(webImage)
@@ -232,6 +238,11 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
         ], speechEnabled ? [
           { name: 'AZURE_SPEECH_KEY', secretRef: 'speech-key' }
           { name: 'AZURE_SPEECH_REGION', value: speechRegion }
+        ] : [], !empty(adventureEndpoint) && !empty(adventureDeployment) ? [
+          { name: 'AZURE_ADVENTURE_ENDPOINT', value: adventureEndpoint }
+          { name: 'AZURE_ADVENTURE_DEPLOYMENT', value: adventureDeployment }
+        ] : [], !empty(adventureEndpoint) && !empty(adventureDeployment) && !empty(adventureReasoningEffort) ? [
+          { name: 'AZURE_ADVENTURE_REASONING_EFFORT', value: adventureReasoningEffort }
         ] : [])
         probes: [
           { type: 'Liveness', httpGet: { path: '/health/live', port: 3000 }, initialDelaySeconds: 20, periodSeconds: 15 }

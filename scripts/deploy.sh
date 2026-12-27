@@ -29,6 +29,11 @@ if [[ "$use_existing_speech" == true && ( -z "${AZURE_SPEECH_REGION:-}" || -n "$
   echo "Set a Speech region with either AZURE_SPEECH_KEY or USE_EXISTING_SPEECH_SECRET=true, or leave both unset." >&2
   exit 1
 fi
+if [[ -n "${AZURE_ADVENTURE_ENDPOINT:-}" && -z "${AZURE_ADVENTURE_DEPLOYMENT:-}" ]] ||
+   [[ -z "${AZURE_ADVENTURE_ENDPOINT:-}" && -n "${AZURE_ADVENTURE_DEPLOYMENT:-}" ]]; then
+  echo "Set both AZURE_ADVENTURE_ENDPOINT and AZURE_ADVENTURE_DEPLOYMENT, or leave both unset." >&2
+  exit 1
+fi
 
 for tool in az python3; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
@@ -57,6 +62,9 @@ values = {
     "speechKey": env.get("AZURE_SPEECH_KEY", ""),
     "speechRegion": env.get("AZURE_SPEECH_REGION", ""),
     "useExistingSpeechSecret": env["USE_EXISTING_SPEECH_SECRET"] == "true",
+    "adventureEndpoint": env.get("AZURE_ADVENTURE_ENDPOINT", ""),
+    "adventureDeployment": env.get("AZURE_ADVENTURE_DEPLOYMENT", ""),
+    "adventureReasoningEffort": env.get("AZURE_ADVENTURE_REASONING_EFFORT", ""),
     "apiImage": env.get("GHCR_API_IMAGE", ""),
     "webImage": env.get("GHCR_WEB_IMAGE", ""),
 }

@@ -4,11 +4,13 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { answerSchema, createProfileSchema, educationLevelSchema, voiceSchema } from "@coco/contracts";
-import { activitiesForLevel, adventures, worlds } from "./content.js";
+import { adventureDraftRequestSchema, answerSchema, createProfileSchema, educationLevelSchema, iconGallery, publishAdventureDraftSchema, voiceSchema } from "@coco/contracts";
+import { adventures, worlds } from "./content.js";
+import { adventurePublic, createDraft, draftPublic, GenerationError, publishDraft, resolveActivities, type AdventureDocument, type DraftDocument } from "./drafts.js";
 import { answerGame, createProfile, getProgress, profileDocumentId, profilePublic, restartGame, startGame, updateProfile, type GameSession, type Profile } from "./game.js";
 import { household, type Doc, type Store } from "./store.js";
 import { issueSpeechToken, synthesizeSpeech } from "./voice.js";
+import { AdventureJobWorker } from "./adventure-jobs.js";
 
 type Settings = { store: Store; production: boolean; pin: string; proxySecret: string; allowedPrincipals: string[]; appOrigin?: string };
 type ParentSession = Doc & { principal: string; expiresAt: number; ttl: number };
@@ -18,6 +20,8 @@ function equalSecret(a: string, b: string) { return timingSafeEqual(Buffer.from(
 export async function buildApp(settings: Settings) {
   const { store, production, pin, proxySecret, allowedPrincipals, appOrigin } = settings;
   const app = Fastify({ logger: { level: "warn" }, bodyLimit: 65536 });
+  const jobs = new AdventureJobWorker(store);
+  app.addHook("onClose", async () => jobs.close());
   await app.register(cookie);
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(rateLimit, { global: false });
@@ -44,7 +48,7 @@ export async function buildApp(settings: Settings) {
     const game = await store.get<GameSession>(id);
     if (!game || game.completedAt) return null;
     const profile = await store.get<Profile>(profileDocumentId(game.profileId));
-    const activity = activitiesForLevel(game.adventureId, game.educationLevel)[game.step];
+    const activity = (await resolveActivities(store, game.adventureId, game.educationLevel))[game.step];
     return profile && activity ? { game, profile, activity } : null;
   }
   app.addHook("onRequest", async (request, reply) => {
@@ -57,6 +61,7 @@ export async function buildApp(settings: Settings) {
   });
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof z.ZodError) return reply.code(400).send({ error: "Datos no válidos" });
+    if (error instanceof GenerationError) return reply.code(error.statusCode).send({ error: error.message, code: error.code });
     const message = error instanceof Error ? error.message : "Unknown error";
     const status = typeof error === "object" && error !== null && "statusCode" in error && typeof error.statusCode === "number" ? error.statusCode : 500;
     app.log.error({ message }, "Request failed");
@@ -101,13 +106,50 @@ export async function buildApp(settings: Settings) {
     return profile ?? reply.code(404).send({ error: "Perfil no encontrado" });
   });
   app.get("/api/worlds", async () => worlds);
-  app.get("/api/adventures", async () => adventures.map(({ activities, ...adventure }) => ({ ...adventure, length: activities.length })));
+  app.get("/api/icon-gallery", async () => iconGallery);
+  app.get("/api/adventures", async () => [
+    ...adventures.map(({ activities, ...adventure }) => ({ ...adventure, length: activities.length })),
+    ...(await store.list<AdventureDocument>("generated-adventure")).map((doc) => adventurePublic(doc.adventure)),
+  ]);
+  app.get("/api/parent/adventure-drafts", async (request, reply) => {
+    if (!await isParent(request.cookies.coco_parent, principal(request.headers)!)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
+    reply.header("Cache-Control", "no-store");
+    return (await store.list<DraftDocument>("adventure-draft")).filter((draft) => draft.status === "pending").map(draftPublic);
+  });
+  app.post("/api/parent/adventure-drafts", { config: { rateLimit: { max: 3, timeWindow: "15 minutes", keyGenerator: (request) => principal(request.headers) ?? request.ip } } }, async (request, reply) => {
+    if (!await isParent(request.cookies.coco_parent, principal(request.headers)!)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
+    const body = adventureDraftRequestSchema.parse(request.body);
+    reply.header("Cache-Control", "no-store");
+    return reply.code(201).send(await createDraft(store, body));
+  });
+  app.post("/api/parent/adventure-jobs", { config: { rateLimit: { max: 3, timeWindow: "15 minutes", keyGenerator: (request) => principal(request.headers) ?? request.ip } } }, async (request, reply) => {
+    const user = principal(request.headers)!;
+    if (!await isParent(request.cookies.coco_parent, user)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
+    const input = adventureDraftRequestSchema.parse(request.body);
+    reply.header("Cache-Control", "no-store");
+    return reply.code(202).send(await jobs.create(user, input));
+  });
+  app.get<{ Params: { id: string } }>("/api/parent/adventure-jobs/:id", async (request, reply) => {
+    const user = principal(request.headers)!;
+    if (!await isParent(request.cookies.coco_parent, user)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    reply.header("Cache-Control", "no-store");
+    return await jobs.get(id, user) ?? reply.code(404).send({ error: "Tarea no encontrada" });
+  });
+  app.post<{ Params: { id: string } }>("/api/parent/adventure-drafts/:id/publish", async (request, reply) => {
+    if (!await isParent(request.cookies.coco_parent, principal(request.headers)!)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    publishAdventureDraftSchema.parse(request.body);
+    reply.header("Cache-Control", "no-store");
+    const result = await publishDraft(store, id);
+    return result ?? reply.code(404).send({ error: "Borrador no encontrado" });
+  });
   app.get<{ Params: { id: string } }>("/api/profiles/:id/progress", async (request) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     return getProgress(store, id);
   });
   app.post("/api/game-sessions", async (request, reply) => {
-    const { profileId, adventureId } = z.object({ profileId: z.string().uuid(), adventureId: z.string() }).parse(request.body);
+    const { profileId, adventureId } = z.object({ profileId: z.string().uuid(), adventureId: z.string().regex(/^[a-z0-9-]{1,100}$/) }).strict().parse(request.body);
     const game = await startGame(store, profileId, adventureId);
     return game ?? reply.code(404).send({ error: "Perfil o aventura no encontrada" });
   });
@@ -146,5 +188,6 @@ export async function buildApp(settings: Settings) {
       return reply.send(audio);
     } catch { return reply.code(503).send({ error: "Voz no disponible" }); }
   });
+  jobs.start();
   return app;
 }
