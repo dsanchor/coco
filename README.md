@@ -59,10 +59,21 @@ y explicaciones; si la voz no está disponible, se muestra un aviso sin cambiar
 a la voz del navegador. La voz puede desactivarse por perfil.
 
 Un adulto puede habilitar el micrófono por perfil en Familia. Solo se activa al
-pulsar «Responder hablando» y el audio se envía a Azure Speech para su
-reconocimiento. Las respuestas reconocidas se comparan con las opciones del
-reto; cuando no hay una coincidencia clara se pide repetir o tocar una opción.
-Esto no es una conversación abierta ni garantiza reconocer todas las frases.
+pulsar uno de los botones de voz y el audio se envía a Azure Speech para su
+reconocimiento. «Responder hablando» compara la transcripción con las opciones;
+cuando no hay coincidencia clara se pide repetir o tocar una opción.
+
+«Hablar con Coco» permite escribir o preguntar por voz sobre el reto actual.
+Por defecto usa respuestas locales limitadas; no interpreta libremente la
+conversación. Los mensajes solo se conservan en memoria durante el reto.
+Opcionalmente, un adulto puede permitir IA por perfil. La IA solo se usa si el
+backend tiene configuradas `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_DEPLOYMENT`,
+`AZURE_FOUNDRY_KEY`, `AZURE_CONTENT_SAFETY_ENDPOINT` y
+`AZURE_CONTENT_SAFETY_KEY`: se envían el texto, el contexto del reto y hasta
+cuatro intervenciones recientes a Azure para generar y moderar la respuesta.
+Las claves deben residir solo en el backend. Si falta la configuración o falla
+algún servicio se usan respuestas locales. No se deben incluir datos personales;
+los filtros automáticos no garantizan detectarlos todos.
 
 ## Pruebas
 

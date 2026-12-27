@@ -77,3 +77,7 @@ footer{text-align:center;padding:34px;color:#aa9bb2;font-size:12px;margin-top:au
 .icon-gallery-grid li>span:first-child{font-size:26px;flex:none}
 select{font:inherit}select:focus-visible,summary:focus-visible{outline:3px solid #ee9e26;outline-offset:3px}
 @media(max-width:700px){.draft-panel{padding:20px}.draft-heading .coco{width:75px;height:100px}.draft-selects{grid-template-columns:1fr}.draft-card{padding:14px}.draft-card details,.icon-gallery{padding:12px}.draft-controls>.button{width:100%}.draft-stops,.draft-activities{padding-left:20px}}
+.conversation { margin-top: 1.25rem; padding: 1rem; border: 1px solid #e6daf7; border-radius: 1rem; background: #faf6ff; }
+.conversation summary { cursor: pointer; font-weight: 700; color: #6945a0; }
+.conversation-turns p { margin: .5rem 0; overflow-wrap: anywhere; }
+.conversation textarea { display: block; width: 100%; min-height: 4rem; margin: .4rem 0; padding: .7rem; border: 1px solid #d5c6e8; border-radius: .75rem; resize: vertical; font: inherit; }

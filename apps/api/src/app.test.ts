@@ -49,6 +49,22 @@ describe("API y progreso", () => {
     await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers, payload: { voiceEnabled: false } });
     expect((await token()).statusCode).toBe(403);
   });
+  it("permite conversar sobre el reto activo y reserva la autorización de IA a la familia", async () => {
+    const { app } = await setup();
+    const unlocked = await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "123456" } });
+    const headers = { ...trusted, cookie: unlocked.headers["set-cookie"]!.toString().split(";")[0] };
+    const profile = (await app.inject({ method: "POST", url: "/api/profiles", headers, payload: { name: "Prueba" } })).json();
+    expect(profile.cloudConversationEnabled).toBe(false);
+    const game = (await app.inject({ method: "POST", url: "/api/game-sessions", headers, payload: { profileId: profile.id, adventureId: "bosque" } })).json();
+    const url = `/api/game-sessions/${game.id}/conversation`;
+    expect((await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers: trusted, payload: { cloudConversationEnabled: true } })).statusCode).toBe(403);
+    const reply = await app.inject({ method: "POST", url, headers: trusted, payload: { activityId: game.activity.id, message: "¿Me ayudas?" } });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(reply.json().source).toBe("local");
+    expect((await app.inject({ method: "POST", url, headers: trusted, payload: { activityId: "otro", message: "Hola" } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers, payload: { cloudConversationEnabled: true } })).json().cloudConversationEnabled).toBe(true);
+  });
   it("persiste avances por nivel y no duplica recompensas con reintentos concurrentes", async () => {
     const { app, file } = await setup();
     const unlocked = await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "123456" } });

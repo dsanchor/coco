@@ -100,6 +100,41 @@ test("Coco lee las opciones y acepta una respuesta hablada autorizada", async ({
   await expect.poll(() => spoken.some((text) => text.includes("Has elegido 5") && text.includes("Tres y dos"))).toBe(true);
 });
 
+test("Coco conversa sobre el reto por texto y voz sin cambiar la respuesta", async ({ page }) => {
+  const spoken: string[] = [];
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await page.route("**/api/voice/synthesize", async (route) => {
+    spoken.push((route.request().postDataJSON() as { text: string }).text);
+    await route.fulfill({ status: 200, contentType: "audio/mpeg", body: "test" });
+  });
+  await page.route("**/src/recognition.ts*", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: 'export async function recognizeAnswer() { return "hola"; }',
+  }));
+  await page.goto("/familia");
+  await page.getByLabel("PIN parental").fill("123456");
+  await page.getByRole("button", { name: "Desbloquear" }).click();
+  await page.getByLabel("Nuevo perfil").fill("Conversación de prueba");
+  await page.getByRole("button", { name: "Añadir" }).click();
+  const familyProfile = page.locator(".family-profile").filter({ hasText: "Conversación de prueba" });
+  await familyProfile.getByRole("button", { name: "Micrófono: desactivado" }).click();
+  await expect(familyProfile.getByRole("button", { name: "Micrófono: activado" })).toBeVisible();
+  await page.getByRole("link", { name: "← Volver" }).click();
+  await page.getByRole("button", { name: /Conversación de prueba/ }).click();
+  await page.getByRole("link", { name: /paseo cortito.*bosque misterioso/i }).click();
+  await page.getByText("💬 Hablar con Coco").click();
+  await page.getByLabel("Tu pregunta").fill("¿Me ayudas?");
+  await page.getByRole("button", { name: "Preguntar", exact: true }).click();
+  await expect(page.getByText(/Vamos paso a paso/).last()).toBeVisible();
+  await page.getByRole("button", { name: /Preguntar hablando/ }).click();
+  await expect(page.getByText(/Estoy aquí para ayudarte/)).toBeVisible();
+  await expect.poll(() => spoken.some((text) => text.includes("Estoy aquí para ayudarte"))).toBe(true);
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await expect(page.getByText("¡Genial! 🌟")).toBeVisible();
+  await page.getByRole("button", { name: /Continuar/ }).click();
+  await expect(page.getByText("¿Me ayudas?")).toHaveCount(0);
+});
+
 test("la navegación y una aventura se adaptan a móvil, tablet y escritorio", async ({ page }) => {
   for (const width of [320, 768, 1366]) {
     await page.setViewportSize({ width, height: 900 });

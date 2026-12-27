@@ -5,6 +5,7 @@ import { adventureVisibleForProfile, api, ApiError, post, routeStopIndex, type A
 import { speak, stopSpeaking } from "./voice";
 import { recognizeAnswer } from "./recognition";
 import { matchSpokenAnswer } from "./spoken-answer";
+import { Conversation } from "./Conversation";
 
 const cocoVariants = {
   scientist: { src: "/coco.png", alt: "Coco científica" },
@@ -138,6 +139,7 @@ function AdventurePage() {
   const [adventure, setAdventure] = useState<Adventure | null>(null);
   const [voiceNotice, setVoiceNotice] = useState("");
   const [listening, setListening] = useState(false);
+  const [conversationBusy, setConversationBusy] = useState(false);
   const recognition = useRef<AbortController | null>(null);
   const active = useRef(true);
   const playCoco = useCallback(async (text: string, language: "es-ES" | "en-US" = "es-ES") => {
@@ -229,10 +231,11 @@ function AdventurePage() {
       <div className="game-coco"><Coco variant={cocoForSubject[game.activity!.subject] ?? "adventurer"} /><div className="speech-bubble">¡Vamos paso a paso, tú puedes!</div></div>
       <div className="challenge">
         <span className="eyebrow">{adventure?.route && game.step === game.total - 1 ? "✦ GRAN RETO FINAL" : "✦ UN NUEVO RETO"}</span><h1>{game.activity!.prompt}</h1>
-        {profile?.voiceEnabled && <button className="sound-button" disabled={listening} onClick={() => void playCoco(feedback ? `${feedback.message} ${feedback.hint ?? ""}` : activityNarration(game.activity!), feedback ? "es-ES" : activityLanguage(game.activity!))}>🔊 {feedback ? "Escuchar explicación" : "Escuchar pregunta y opciones"}</button>}
+        {profile?.voiceEnabled && <button className="sound-button" disabled={listening || conversationBusy} onClick={() => void playCoco(feedback ? `${feedback.message} ${feedback.hint ?? ""}` : activityNarration(game.activity!), feedback ? "es-ES" : activityLanguage(game.activity!))}>🔊 {feedback ? "Escuchar explicación" : "Escuchar pregunta y opciones"}</button>}
         {game.activity!.visual && <div className="visual" aria-label="Pistas visuales">{game.activity!.visual.map((item, index) => <span key={index}>{item}</span>)}</div>}
-        <ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback} />
-        {profile?.voiceEnabled && profile.microphoneEnabled && !feedback && <button className="button secondary microphone-button" disabled={busy} onClick={() => { if (listening) { recognition.current?.abort(); recognition.current = null; setListening(false); } else void listen(); }}>{listening ? "Dejar de escuchar" : "🎙️ Responder hablando"}</button>}
+        <ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback || conversationBusy || listening} />
+        {profile?.voiceEnabled && profile.microphoneEnabled && !feedback && <button className="button secondary microphone-button" disabled={busy || conversationBusy} onClick={() => { if (listening) { recognition.current?.abort(); recognition.current = null; setListening(false); } else void listen(); }}>{listening ? "Dejar de escuchar" : "🎙️ Responder hablando"}</button>}
+        {!feedback && <Conversation key={`${game.id}:${game.activity!.id}`} gameId={game.id} activity={game.activity!} microphoneEnabled={!!profile?.voiceEnabled && !!profile?.microphoneEnabled} voiceEnabled={!!profile?.voiceEnabled} disabled={busy || listening} onBusyChange={setConversationBusy} onSpeak={playCoco} />}
         <ErrorNote error={error} />{voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}
         {feedback && <div className={`feedback ${feedback.correct ? "correct" : "try-again"}`} role="status">
           <strong>{feedback.correct ? "¡Genial! 🌟" : "¡Buen intento! 💜"}</strong><p>{feedback.message} {feedback.hint}</p>
@@ -412,6 +415,7 @@ function Parent() {
   async function create(event: React.FormEvent) { event.preventDefault(); try { await post("/profiles", { name, educationLevel }); setName(""); await refresh(); setError(""); } catch (e) { setError((e as Error).message); } }
   async function toggle(profile: Profile) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ voiceEnabled: !profile.voiceEnabled }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
   async function toggleMicrophone(profile: Profile) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ microphoneEnabled: !profile.microphoneEnabled }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
+  async function toggleConversation(profile: Profile) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ cloudConversationEnabled: !profile.cloudConversationEnabled }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
   async function changeLevel(profile: Profile, level: number) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ educationLevel: level }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
   async function lock() { if (parentBusy) return; setParentBusy(true); try { await post("/parent/lock"); setUnlocked(false); setError(""); } catch (e) { setError((e as Error).message); } finally { setParentBusy(false); } }
   return <Layout><main className="page family-page">
@@ -424,9 +428,9 @@ function Parent() {
       <div className="panel">
         <div className="panel-heading"><h2>Perfiles</h2><button className="text-button" disabled={parentBusy} onClick={() => void lock()}>{parentBusy ? "Bloqueando…" : "Bloquear panel"}</button></div>
         <p className="level-help">Las edades son orientativas: elige el nivel que mejor se adapte. No guardamos fechas de nacimiento.</p>
-        <p className="level-help">El micrófono solo se usa al pulsar «Responder hablando». La voz se envía a Azure Speech para reconocer la respuesta.</p>
+        <p className="level-help">El micrófono solo se usa al pulsar los botones de voz. El audio se envía a Azure Speech. La charla usa respuestas locales salvo que actives la IA y el servicio de moderación esté configurado; entonces el texto y las últimas intervenciones se envían a Azure. No incluyáis datos personales.</p>
         <form className="create-form" onSubmit={create}><label htmlFor="name">Nuevo perfil</label><input id="name" maxLength={24} placeholder="Nombre o apodo" value={name} onChange={(e) => setName(e.target.value)} required /><label htmlFor="new-level">Nivel educativo</label><select id="new-level" value={educationLevel} onChange={(e) => setEducationLevel(Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select><button className="button primary">Añadir</button></form>
-        {profiles.map((profile) => <div className="family-profile" key={profile.id}><div><strong>{profile.name}</strong><p>⚡ {profile.xp} XP · ⭐ {profile.stars} estrellas · {progress[profile.id]?.filter((p) => p.completedAt).length ?? 0} aventuras completadas</p><label htmlFor={`level-${profile.id}`}>Nivel educativo </label><select id={`level-${profile.id}`} value={profile.educationLevel} onChange={(e) => void changeLevel(profile, Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select></div><div className="family-voice-actions"><button className="button secondary" onClick={() => void toggle(profile)}>Voz: {profile.voiceEnabled ? "activada" : "desactivada"}</button><button className="button secondary" disabled={!profile.voiceEnabled && !profile.microphoneEnabled} onClick={() => void toggleMicrophone(profile)}>Micrófono: {profile.microphoneEnabled ? "activado" : "desactivado"}</button></div></div>)}
+        {profiles.map((profile) => <div className="family-profile" key={profile.id}><div><strong>{profile.name}</strong><p>⚡ {profile.xp} XP · ⭐ {profile.stars} estrellas · {progress[profile.id]?.filter((p) => p.completedAt).length ?? 0} aventuras completadas</p><label htmlFor={`level-${profile.id}`}>Nivel educativo </label><select id={`level-${profile.id}`} value={profile.educationLevel} onChange={(e) => void changeLevel(profile, Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select></div><div className="family-voice-actions"><button className="button secondary" onClick={() => void toggle(profile)}>Voz: {profile.voiceEnabled ? "activada" : "desactivada"}</button><button className="button secondary" disabled={!profile.voiceEnabled && !profile.microphoneEnabled} onClick={() => void toggleMicrophone(profile)}>Micrófono: {profile.microphoneEnabled ? "activado" : "desactivado"}</button><button className="button secondary" onClick={() => void toggleConversation(profile)}>IA para conversar: {profile.cloudConversationEnabled ? "permitida" : "desactivada"}</button></div></div>)}
       </div>
       <ParentDrafts onSessionExpired={sessionExpired} />
     </>}

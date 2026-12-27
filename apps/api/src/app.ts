@@ -4,9 +4,10 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { adventureDraftRequestSchema, answerSchema, createProfileSchema, educationLevelSchema, iconGallery, publishAdventureDraftSchema, voiceSchema } from "@coco/contracts";
+import { adventureDraftRequestSchema, answerSchema, conversationSchema, createProfileSchema, educationLevelSchema, iconGallery, publishAdventureDraftSchema, voiceSchema } from "@coco/contracts";
 import { adventures, worlds } from "./content.js";
 import { adventurePublic, createDraft, draftPublic, GenerationError, publishDraft, resolveActivities, type AdventureDocument, type DraftDocument } from "./drafts.js";
+import { converse } from "./conversation.js";
 import { answerGame, createProfile, getProgress, profileDocumentId, profilePublic, restartGame, startGame, updateProfile, type GameSession, type Profile } from "./game.js";
 import { household, type Doc, type Store } from "./store.js";
 import { issueSpeechToken, synthesizeSpeech } from "./voice.js";
@@ -100,7 +101,7 @@ export async function buildApp(settings: Settings) {
   });
   app.patch<{ Params: { id: string } }>("/api/profiles/:id", async (request, reply) => {
     if (!await isParent(request.cookies.coco_parent, principal(request.headers)!)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
-    const update = z.object({ voiceEnabled: z.boolean().optional(), microphoneEnabled: z.boolean().optional(), educationLevel: educationLevelSchema.optional() }).refine((value) => Object.keys(value).length > 0).parse(request.body);
+    const update = z.object({ voiceEnabled: z.boolean().optional(), microphoneEnabled: z.boolean().optional(), cloudConversationEnabled: z.boolean().optional(), educationLevel: educationLevelSchema.optional() }).refine((value) => Object.keys(value).length > 0).parse(request.body);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const profile = await updateProfile(store, id, update);
     return profile ?? reply.code(404).send({ error: "Perfil no encontrado" });
@@ -167,6 +168,15 @@ export async function buildApp(settings: Settings) {
     if (result === "not_found") return reply.code(404).send({ error: "Partida no encontrada" });
     if (result === "incomplete") return reply.code(409).send({ error: "Termina primero la aventura" });
     return result;
+  });
+  app.post<{ Params: { id: string } }>("/api/game-sessions/:id/conversation", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().regex(/^game:[a-f0-9]{64}$/) }).parse(request.params);
+    const body = conversationSchema.parse(request.body);
+    const context = await activeContext(id);
+    if (!context) return reply.code(404).send({ error: "No hay una actividad activa" });
+    if (context.activity.id !== body.activityId) return reply.code(409).send({ error: "La actividad ha cambiado" });
+    reply.header("Cache-Control", "no-store");
+    return converse({ activity: context.activity, educationLevel: context.game.educationLevel, message: body.message, history: body.history }, context.profile.cloudConversationEnabled === true);
   });
   app.post<{ Params: { id: string } }>("/api/game-sessions/:id/voice-token", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const { id } = z.object({ id: z.string().regex(/^game:[a-f0-9]{64}$/) }).parse(request.params);

@@ -3,7 +3,7 @@ import { isCorrect, publicActivity } from "./content.js";
 import { resolveActivities, resolveAdventure } from "./drafts.js";
 import { household, type Doc, type Store } from "./store.js";
 
-export type Profile = Doc & { name: string; xp: number; stars: number; voiceEnabled: boolean; microphoneEnabled?: boolean; educationLevel: number; createdAt: string };
+export type Profile = Doc & { name: string; xp: number; stars: number; voiceEnabled: boolean; microphoneEnabled?: boolean; cloudConversationEnabled?: boolean; educationLevel: number; createdAt: string };
 export type GameSession = Doc & { profileId: string; adventureId: string; educationLevel: number; step: number; incorrectAttempts: number; completedAt: string | null; firstCompletedAt?: string | null; rewardGranted?: boolean; updatedAt: string };
 export type Attempt = Doc & { sessionId: string; subject: string; correct: boolean; result: Feedback; createdAt: string };
 export type Feedback = { correct: boolean; message: string; hint: string | null; earned: number; completed: boolean; step: number; total: number; activity: ReturnType<typeof publicActivity> | null };
@@ -11,14 +11,14 @@ export const profileDocumentId = (id: string) => `profile:${id}`;
 const gameDocumentId = (profileId: string, adventureId: string, level: number) => `game:${createHash("sha256").update(`${profileId}:${adventureId}:${level}`).digest("hex")}`;
 const attemptDocumentId = (gameId: string, mutationId: string) => `attempt:${createHash("sha256").update(`${gameId}:${mutationId}`).digest("hex")}`;
 export function profilePublic(doc: Profile) {
-  return { id: doc.id.slice("profile:".length), name: doc.name, xp: doc.xp, stars: doc.stars, voiceEnabled: doc.voiceEnabled, microphoneEnabled: doc.microphoneEnabled ?? false, educationLevel: doc.educationLevel };
+  return { id: doc.id.slice("profile:".length), name: doc.name, xp: doc.xp, stars: doc.stars, voiceEnabled: doc.voiceEnabled, microphoneEnabled: doc.microphoneEnabled ?? false, cloudConversationEnabled: doc.cloudConversationEnabled ?? false, educationLevel: doc.educationLevel };
 }
 export async function createProfile(store: Store, name: string, educationLevel: number) {
-  const profile: Profile = { id: profileDocumentId(randomUUID()), type: "profile", householdId: household, name, educationLevel, xp: 0, stars: 0, voiceEnabled: true, microphoneEnabled: false, createdAt: new Date().toISOString() };
+  const profile: Profile = { id: profileDocumentId(randomUUID()), type: "profile", householdId: household, name, educationLevel, xp: 0, stars: 0, voiceEnabled: true, microphoneEnabled: false, cloudConversationEnabled: false, createdAt: new Date().toISOString() };
   if (!await store.commit([{ kind: "create", doc: profile }])) throw new Error("Unable to create profile");
   return profilePublic(profile);
 }
-export async function updateProfile(store: Store, id: string, update: { voiceEnabled?: boolean; microphoneEnabled?: boolean; educationLevel?: number }) {
+export async function updateProfile(store: Store, id: string, update: { voiceEnabled?: boolean; microphoneEnabled?: boolean; cloudConversationEnabled?: boolean; educationLevel?: number }) {
   for (let i = 0; i < 5; i++) {
     const profile = await store.get<Profile>(profileDocumentId(id));
     if (!profile) return null;

@@ -38,3 +38,12 @@ export const voiceSchema = z.object({
   text: z.string().trim().min(1).max(400),
   language: z.enum(["es-ES", "en-US"]).default("es-ES"),
 });
+
+export const conversationSchema = z.object({
+  activityId: z.string().min(1).max(100),
+  message: z.string().trim().min(1).max(300),
+  history: z.array(z.object({
+    role: z.enum(["child", "coco"]),
+    text: z.string().trim().min(1).max(300),
+  })).max(4).default([]),
+});

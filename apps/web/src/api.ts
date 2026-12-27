@@ -1,4 +1,4 @@
-export type Profile = { id: string; name: string; xp: number; stars: number; voiceEnabled: boolean; microphoneEnabled?: boolean; educationLevel: number };
+export type Profile = { id: string; name: string; xp: number; stars: number; voiceEnabled: boolean; microphoneEnabled?: boolean; cloudConversationEnabled?: boolean; educationLevel: number };
 export type World = { id: string; title: string; icon: string; color: string; description: string };
 export type AdventureRoute = { icon: string; color: string; stops: { name: string; icon: string; story: string; startStep?: number }[] };
 export type Adventure = { id: string; world: string; title: string; description: string; length: number; educationLevel?: number; route?: AdventureRoute };
