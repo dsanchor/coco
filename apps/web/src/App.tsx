@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api, post, type Activity, type Adventure, type Feedback, type Game, type Profile, type Progress, type World } from "./api";
-import { speak } from "./voice";
+import { speak, stopSpeaking } from "./voice";
+import { recognizeAnswer } from "./recognition";
+import { matchSpokenAnswer } from "./spoken-answer";
 
 const cocoVariants = {
   scientist: { src: "/coco.png", alt: "Coco científica" },
@@ -113,6 +115,12 @@ function ActivityView({ activity, onAnswer, disabled }: { activity: Activity; on
   if (activity.type === "ordering") return <><div className="order-answer" aria-live="polite">{ordering.length ? ordering.join(" ") : "Toca las palabras en orden..."}</div><div className="answers">{activity.options.map((option, i) => <button className="answer" key={`${option}-${i}`} disabled={disabled || ordering.includes(option)} onClick={() => setOrdering([...ordering, option])}>{option}</button>)}</div><div className="actions"><button className="button secondary" onClick={() => setOrdering([])}>Volver a empezar</button><button className="button primary" disabled={disabled || ordering.length !== activity.options.length} onClick={() => onAnswer(ordering)}>Comprobar</button></div></>;
   return <div className="answers">{activity.options.map((option, i) => <button className="answer" key={`${option}-${i}`} disabled={disabled} onClick={() => onAnswer(option)}>{option}</button>)}</div>;
 }
+function activityLanguage(activity: Activity): "es-ES" | "en-US" {
+  return activity.subject === "english" && !/[¿¡áéíóúñ]/i.test(activity.prompt) && !/\b(significa|saluda|puedes|responder)\b/i.test(activity.prompt) ? "en-US" : "es-ES";
+}
+function activityNarration(activity: Activity): string {
+  return `${activity.prompt} Opciones: ${activity.options.join(". ")}.`.slice(0, 400);
+}
 function AdventurePage() {
   const { id } = useParams();
   const profileId = sessionStorage.getItem(profileKey);
@@ -123,16 +131,54 @@ function AdventurePage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [adventure, setAdventure] = useState<Adventure | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState("");
+  const [listening, setListening] = useState(false);
+  const recognition = useRef<AbortController | null>(null);
+  const active = useRef(true);
+  const playCoco = useCallback(async (text: string, language: "es-ES" | "en-US" = "es-ES") => {
+    setVoiceNotice("");
+    const showError = () => setVoiceNotice("No se pudo reproducir la voz de Coco. Pulsa «Escuchar» para intentarlo de nuevo.");
+    if (!await speak(text, language, showError)) showError();
+  }, []);
   useEffect(() => { if (!profileId || !id) return; post<Game>("/game-sessions", { profileId, adventureId: id }).then(setGame).catch((e) => setError(e.message)); }, [profileId, id]);
   useEffect(() => { if (!id) return; setAdventure(null); api<Adventure[]>("/adventures").then((items) => setAdventure(items.find((item) => item.id === id) ?? null)).catch(() => setAdventure(null)); }, [id]);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  useEffect(() => {
+    if (profile?.voiceEnabled && game?.activity) void playCoco(activityNarration(game.activity), activityLanguage(game.activity));
+    return () => { stopSpeaking(); recognition.current?.abort(); recognition.current = null; };
+  }, [game?.activity?.id, profile?.voiceEnabled, playCoco]);
   async function answer(value: string | string[]) {
     if (!game?.activity || busy) return;
+    recognition.current?.abort(); recognition.current = null; setListening(false); stopSpeaking();
     setBusy(true); setError("");
     try {
       const response = await post<Feedback>(`/game-sessions/${game.id}/attempts`, { mutationId: crypto.randomUUID(), activityId: game.activity.id, answer: value });
+      if (!active.current) return;
       setFeedback(response);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      if (profile?.voiceEnabled) {
+        const selected = Array.isArray(value) ? value.join(" ") : value;
+        void playCoco(`Has elegido ${selected}. ${response.correct ? "¡Genial!" : "¡Buen intento!"} ${response.message} ${response.hint ?? ""}`.slice(0, 400));
+      }
+    } catch (e) { if (active.current) setError((e as Error).message); }
+    finally { if (active.current) setBusy(false); }
+  }
+  async function listen() {
+    if (!game?.activity || listening || busy || feedback) return;
+    stopSpeaking(); setVoiceNotice(""); setListening(true);
+    const controller = new AbortController();
+    recognition.current = controller;
+    try {
+      const text = await recognizeAnswer(game.id, game.activity.subject === "english" ? "en-US" : "es-ES", controller.signal);
+      if (controller.signal.aborted) return;
+      const matched = matchSpokenAnswer(text, game.activity);
+      if (matched === null) setVoiceNotice("No he reconocido una de las opciones. Puedes repetirla o tocarla.");
+      else await answer(matched);
+    } catch (e) {
+      if (!controller.signal.aborted) setVoiceNotice((e as Error).message);
+    } finally {
+      if (recognition.current === controller) recognition.current = null;
+      if (!controller.signal.aborted) setListening(false);
+    }
   }
   function next() { if (!game || !feedback) return; setGame({ ...game, step: feedback.step, activity: feedback.activity }); setFeedback(null); }
   async function restart() { if (!game) return; try { setGame(await post<Game>(`/game-sessions/${game.id}/restart`)); setFeedback(null); setError(""); } catch (e) { setError((e as Error).message); } }
@@ -140,7 +186,7 @@ function AdventurePage() {
   if (error && !game) return <Layout><main className="page"><ErrorNote error={error} /><Link to="/mundos">Volver a los mundos</Link></main></Layout>;
   if (!game) return <Layout><main className="page">Preparando tu aventura... ✨</main></Layout>;
   const finished = !game.activity || (feedback?.completed ?? false);
-  return <Layout focused><main className="page game-page"><Link className="back" to="/mundos">← Volver a los mundos</Link>{adventure?.route && <RouteMap adventure={adventure} step={game.step} finished={finished} />}<div className="game-progress"><span>Tu aventura</span><strong>{Math.min(game.step + 1, game.total)} / {game.total}</strong><div className="progress-track"><div style={{ width: `${(game.step / game.total) * 100}%` }} /></div></div>{finished ? <div className="finish-card"><Coco variant="adventurer" /><div><span className="eyebrow">¡AVENTURA COMPLETADA!</span><h1>¡Lo has conseguido! 🎉</h1><p>Tu curiosidad y tu esfuerzo te han llevado hasta el final. Si quieres, ahora puedes descansar un poquito.</p><div className="prize">⭐ ¡Una aventura para recordar!</div><ErrorNote error={error} /><div className="actions"><Link className="button primary" to="/mundos">Seguir explorando →</Link><button className="button secondary" onClick={() => void restart()}>Volver a jugar</button></div></div></div> : <div className="game-card"><div className="game-coco"><Coco variant={cocoForSubject[game.activity!.subject] ?? "adventurer"} /><div className="speech-bubble">¡Vamos paso a paso, tú puedes!</div></div><div className="challenge"><span className="eyebrow">{adventure?.route && game.step === game.total - 1 ? "✦ GRAN RETO FINAL" : "✦ UN NUEVO RETO"}</span><h1>{game.activity!.prompt}</h1>{profile?.voiceEnabled && <button className="sound-button" onClick={() => void speak(game.activity!.prompt, game.activity!.subject === "english" ? "en-US" : "es-ES")}>🔊 Escuchar</button>}{game.activity!.visual && <div className="visual" aria-label="Pistas visuales">{game.activity!.visual.map((item, index) => <span key={index}>{item}</span>)}</div>}<ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback} /><ErrorNote error={error} />{feedback && <div className={`feedback ${feedback.correct ? "correct" : "try-again"}`} role="status"><strong>{feedback.correct ? "¡Genial! 🌟" : "¡Buen intento! 💜"}</strong><p>{feedback.message} {feedback.hint}</p>{adventure?.route && feedback.correct && !feedback.completed && feedback.step % 4 === 0 && <p>¡Has llegado a una nueva parada! Puedes descansar y volver cuando quieras.</p>}{feedback.earned > 0 && <small>+{feedback.earned} XP por tu esfuerzo</small>}<button className="button primary" onClick={next}>{feedback.correct ? "Continuar →" : "Intentarlo otra vez"}</button></div>}</div></div>}</main></Layout>;
+  return <Layout focused><main className="page game-page"><Link className="back" to="/mundos">← Volver a los mundos</Link>{adventure?.route && <RouteMap adventure={adventure} step={game.step} finished={finished} />}<div className="game-progress"><span>Tu aventura</span><strong>{Math.min(game.step + 1, game.total)} / {game.total}</strong><div className="progress-track"><div style={{ width: `${(game.step / game.total) * 100}%` }} /></div></div>{finished ? <div className="finish-card"><Coco variant="adventurer" /><div><span className="eyebrow">¡AVENTURA COMPLETADA!</span><h1>¡Lo has conseguido! 🎉</h1><p>Tu curiosidad y tu esfuerzo te han llevado hasta el final. Si quieres, ahora puedes descansar un poquito.</p><div className="prize">⭐ ¡Una aventura para recordar!</div>{profile?.voiceEnabled && feedback && <button className="sound-button" onClick={() => void playCoco(feedback.message)}>🔊 Escuchar explicación</button>}{voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}<ErrorNote error={error} /><div className="actions"><Link className="button primary" to="/mundos">Seguir explorando →</Link><button className="button secondary" onClick={() => void restart()}>Volver a jugar</button></div></div></div> : <div className="game-card"><div className="game-coco"><Coco variant={cocoForSubject[game.activity!.subject] ?? "adventurer"} /><div className="speech-bubble">¡Vamos paso a paso, tú puedes!</div></div><div className="challenge"><span className="eyebrow">{adventure?.route && game.step === game.total - 1 ? "✦ GRAN RETO FINAL" : "✦ UN NUEVO RETO"}</span><h1>{game.activity!.prompt}</h1>{profile?.voiceEnabled && <button className="sound-button" disabled={listening} onClick={() => void playCoco(feedback ? `${feedback.message} ${feedback.hint ?? ""}` : activityNarration(game.activity!), feedback ? "es-ES" : activityLanguage(game.activity!))}>🔊 {feedback ? "Escuchar explicación" : "Escuchar pregunta y opciones"}</button>}{game.activity!.visual && <div className="visual" aria-label="Pistas visuales">{game.activity!.visual.map((item, index) => <span key={index}>{item}</span>)}</div>}<ActivityView activity={game.activity!} onAnswer={answer} disabled={busy || !!feedback} />{profile?.voiceEnabled && profile.microphoneEnabled && !feedback && <button className="button secondary microphone-button" disabled={busy} onClick={() => { if (listening) { recognition.current?.abort(); recognition.current = null; setListening(false); } else void listen(); }}>{listening ? "Dejar de escuchar" : "🎙️ Responder hablando"}</button>}<ErrorNote error={error} />{voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}{feedback && <div className={`feedback ${feedback.correct ? "correct" : "try-again"}`} role="status"><strong>{feedback.correct ? "¡Genial! 🌟" : "¡Buen intento! 💜"}</strong><p>{feedback.message} {feedback.hint}</p>{adventure?.route && feedback.correct && !feedback.completed && feedback.step % 4 === 0 && <p>¡Has llegado a una nueva parada! Puedes descansar y volver cuando quieras.</p>}{feedback.earned > 0 && <small>+{feedback.earned} XP por tu esfuerzo</small>}<button className="button primary" onClick={next}>{feedback.correct ? "Continuar →" : "Intentarlo otra vez"}</button></div>}</div></div>}</main></Layout>;
 }
 function Parent() {
   const { profiles, refresh, error: profileError } = useProfiles();
@@ -155,9 +201,10 @@ function Parent() {
   async function unlock(event: React.FormEvent) { event.preventDefault(); try { await post("/parent/unlock", { pin }); setPin(""); setUnlocked(true); setError(""); } catch (e) { setError((e as Error).message); } }
   async function create(event: React.FormEvent) { event.preventDefault(); try { await post("/profiles", { name, educationLevel }); setName(""); await refresh(); setError(""); } catch (e) { setError((e as Error).message); } }
   async function toggle(profile: Profile) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ voiceEnabled: !profile.voiceEnabled }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
+  async function toggleMicrophone(profile: Profile) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ microphoneEnabled: !profile.microphoneEnabled }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
   async function changeLevel(profile: Profile, level: number) { try { await api(`/profiles/${profile.id}`, { method: "PATCH", body: JSON.stringify({ educationLevel: level }) }); await refresh(); } catch (e) { setError((e as Error).message); } }
   async function lock() { await post("/parent/lock"); setUnlocked(false); }
-  return <Layout><main className="page family-page"><Link className="back" to="/perfiles">← Volver</Link><div className="page-heading"><span className="eyebrow">UN ESPACIO PARA MAYORES</span><h1>Rincón de familia 🔒</h1><p>Configura los perfiles y acompaña sus descubrimientos.</p></div><ErrorNote error={error || profileError} />{!unlocked ? <form className="panel compact" onSubmit={unlock}><label htmlFor="pin">PIN parental</label><input id="pin" inputMode="numeric" type="password" autoComplete="off" minLength={6} maxLength={12} value={pin} onChange={(e) => setPin(e.target.value)} required /><button className="button primary">Desbloquear</button></form> : <><div className="panel"><div className="panel-heading"><h2>Perfiles</h2><button className="text-button" onClick={() => void lock()}>Bloquear panel</button></div><p className="level-help">Las edades son orientativas: elige el nivel que mejor se adapte. No guardamos fechas de nacimiento.</p><form className="create-form" onSubmit={create}><label htmlFor="name">Nuevo perfil</label><input id="name" maxLength={24} placeholder="Nombre o apodo" value={name} onChange={(e) => setName(e.target.value)} required /><label htmlFor="new-level">Nivel educativo</label><select id="new-level" value={educationLevel} onChange={(e) => setEducationLevel(Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select><button className="button primary">Añadir</button></form>{profiles.map((profile) => <div className="family-profile" key={profile.id}><div><strong>{profile.name}</strong><p>⚡ {profile.xp} XP · ⭐ {profile.stars} estrellas · {progress[profile.id]?.filter((p) => p.completedAt).length ?? 0} aventuras completadas</p><label htmlFor={`level-${profile.id}`}>Nivel educativo </label><select id={`level-${profile.id}`} value={profile.educationLevel} onChange={(e) => void changeLevel(profile, Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select></div><button className="button secondary" onClick={() => void toggle(profile)}>Voz: {profile.voiceEnabled ? "activada" : "desactivada"}</button></div>)}</div></>}</main></Layout>;
+  return <Layout><main className="page family-page"><Link className="back" to="/perfiles">← Volver</Link><div className="page-heading"><span className="eyebrow">UN ESPACIO PARA MAYORES</span><h1>Rincón de familia 🔒</h1><p>Configura los perfiles y acompaña sus descubrimientos.</p></div><ErrorNote error={error || profileError} />{!unlocked ? <form className="panel compact" onSubmit={unlock}><label htmlFor="pin">PIN parental</label><input id="pin" inputMode="numeric" type="password" autoComplete="off" minLength={6} maxLength={12} value={pin} onChange={(e) => setPin(e.target.value)} required /><button className="button primary">Desbloquear</button></form> : <><div className="panel"><div className="panel-heading"><h2>Perfiles</h2><button className="text-button" onClick={() => void lock()}>Bloquear panel</button></div><p className="level-help">Las edades son orientativas: elige el nivel que mejor se adapte. No guardamos fechas de nacimiento.</p><p className="level-help">El micrófono solo se usa al pulsar «Responder hablando». La voz se envía a Azure Speech para reconocer la respuesta.</p><form className="create-form" onSubmit={create}><label htmlFor="name">Nuevo perfil</label><input id="name" maxLength={24} placeholder="Nombre o apodo" value={name} onChange={(e) => setName(e.target.value)} required /><label htmlFor="new-level">Nivel educativo</label><select id="new-level" value={educationLevel} onChange={(e) => setEducationLevel(Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select><button className="button primary">Añadir</button></form>{profiles.map((profile) => <div className="family-profile" key={profile.id}><div><strong>{profile.name}</strong><p>⚡ {profile.xp} XP · ⭐ {profile.stars} estrellas · {progress[profile.id]?.filter((p) => p.completedAt).length ?? 0} aventuras completadas</p><label htmlFor={`level-${profile.id}`}>Nivel educativo </label><select id={`level-${profile.id}`} value={profile.educationLevel} onChange={(e) => void changeLevel(profile, Number(e.target.value))}><option value={1}>Inicial · aprox. 4–5 años</option><option value={2}>Explorador · aprox. 6–7 años</option><option value={3}>Aventurero · aprox. 8–9 años</option></select></div><div className="family-voice-actions"><button className="button secondary" onClick={() => void toggle(profile)}>Voz: {profile.voiceEnabled ? "activada" : "desactivada"}</button><button className="button secondary" disabled={!profile.voiceEnabled && !profile.microphoneEnabled} onClick={() => void toggleMicrophone(profile)}>Micrófono: {profile.microphoneEnabled ? "activado" : "desactivado"}</button></div></div>)}</div></>}</main></Layout>;
 }
 
 export default function App() {

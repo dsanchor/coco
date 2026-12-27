@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ async function setup() {
   instances.push(app);
   return { app, store, file };
 }
-afterEach(async () => { await Promise.all(instances.splice(0).map((app) => app.close())); });
+afterEach(async () => { await Promise.all(instances.splice(0).map((app) => app.close())); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("API y progreso", () => {
   it("rechaza accesos sin proxy, orígenes ajenos y administración sin PIN", async () => {
@@ -28,6 +28,26 @@ describe("API y progreso", () => {
     expect((await app.inject({ method: "POST", url: "/api/parent/unlock", headers: { ...trusted, origin: "https://other.test" }, payload: { pin: "123456" } })).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url: "/api/profiles", headers: trusted, payload: { name: "Prueba" } })).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "999999" } })).statusCode).toBe(401);
+  });
+  it("solo permite reconocer voz si un adulto activa el micrófono", async () => {
+    vi.stubEnv("AZURE_SPEECH_KEY", "fake-test-key");
+    vi.stubEnv("AZURE_SPEECH_REGION", "francecentral");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("test-token", { status: 200 })));
+    const { app } = await setup();
+    const unlocked = await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "123456" } });
+    const headers = { ...trusted, cookie: unlocked.headers["set-cookie"]!.toString().split(";")[0] };
+    const profile = (await app.inject({ method: "POST", url: "/api/profiles", headers, payload: { name: "Prueba", educationLevel: 1 } })).json();
+    const game = (await app.inject({ method: "POST", url: "/api/game-sessions", headers, payload: { profileId: profile.id, adventureId: "bosque" } })).json();
+    const token = () => app.inject({ method: "POST", url: `/api/game-sessions/${game.id}/voice-token`, headers: trusted });
+    expect((await token()).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers: trusted, payload: { microphoneEnabled: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers, payload: { microphoneEnabled: true } })).statusCode).toBe(200);
+    const enabled = await token();
+    expect(enabled.statusCode).toBe(200);
+    expect(enabled.headers["cache-control"]).toBe("no-store");
+    expect(enabled.json()).toEqual({ token: "test-token", region: "francecentral" });
+    await app.inject({ method: "PATCH", url: `/api/profiles/${profile.id}`, headers, payload: { voiceEnabled: false } });
+    expect((await token()).statusCode).toBe(403);
   });
   it("persiste avances por nivel y no duplica recompensas con reintentos concurrentes", async () => {
     const { app, file } = await setup();

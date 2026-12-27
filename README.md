@@ -53,11 +53,16 @@ El uso de un emulador requiere configurar su certificado de confianza.
 ### Voz
 
 Si se definen `AZURE_SPEECH_KEY` y `AZURE_SPEECH_REGION` en el backend,
-las peticiones de narración se realizan a Azure AI Speech con las voces
-neurales `es-ES-ElviraNeural` y `en-US-JennyNeural`. En caso contrario
-o si falla el servicio, se intenta usar la síntesis del navegador. La voz se
-puede desactivar por perfil y el juego sigue disponible sin ella. El MVP no
-implementa reconocimiento de voz ni conversación hablada.
+las peticiones de narración se realizan a Azure AI Speech con la voz
+multilingüe `es-ES-XimenaMultilingualNeural`. Coco lee las preguntas, opciones
+y explicaciones; si la voz no está disponible, se muestra un aviso sin cambiar
+a la voz del navegador. La voz puede desactivarse por perfil.
+
+Un adulto puede habilitar el micrófono por perfil en Familia. Solo se activa al
+pulsar «Responder hablando» y el audio se envía a Azure Speech para su
+reconocimiento. Las respuestas reconocidas se comparan con las opciones del
+reto; cuando no hay una coincidencia clara se pide repetir o tocar una opción.
+Esto no es una conversación abierta ni garantiza reconocer todas las frases.
 
 ## Pruebas
 

@@ -20,7 +20,17 @@ describe("adaptador de voz", () => {
     await expect(synthesizeSpeech("<Coco & friends>", "en-US")).resolves.toEqual(Buffer.from([1, 2, 3]));
     const body = fetchMock.mock.calls[0][1].body as string;
     expect(body).toContain("&lt;Coco &amp; friends&gt;");
-    expect(body).toContain("en-US-JennyNeural");
+    expect(body).toContain("es-ES-XimenaMultilingualNeural");
+    expect(body).toContain('<lang xml:lang="en-US">');
     expect(body).not.toContain("fake-test-key");
+  });
+  it("mantiene la misma voz para el español", async () => {
+    vi.stubEnv("AZURE_SPEECH_KEY", "fake-test-key");
+    vi.stubEnv("AZURE_SPEECH_REGION", "francecentral");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await synthesizeSpeech("Hola", "es-ES");
+    expect(fetchMock.mock.calls[0][1].body).toContain('name="es-ES-XimenaMultilingualNeural"');
+    expect(fetchMock.mock.calls[0][1].body).toContain('<lang xml:lang="es-ES">');
   });
 });

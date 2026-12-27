@@ -5,10 +5,10 @@ import rateLimit from "@fastify/rate-limit";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { answerSchema, createProfileSchema, educationLevelSchema, voiceSchema } from "@coco/contracts";
-import { adventures, worlds } from "./content.js";
-import { answerGame, createProfile, getProgress, profilePublic, restartGame, startGame, updateProfile, type Profile } from "./game.js";
+import { activitiesForLevel, adventures, worlds } from "./content.js";
+import { answerGame, createProfile, getProgress, profileDocumentId, profilePublic, restartGame, startGame, updateProfile, type GameSession, type Profile } from "./game.js";
 import { household, type Doc, type Store } from "./store.js";
-import { synthesizeSpeech } from "./voice.js";
+import { issueSpeechToken, synthesizeSpeech } from "./voice.js";
 
 type Settings = { store: Store; production: boolean; pin: string; proxySecret: string; allowedPrincipals: string[]; appOrigin?: string };
 type ParentSession = Doc & { principal: string; expiresAt: number; ttl: number };
@@ -39,6 +39,13 @@ export async function buildApp(settings: Settings) {
     if (!token) return false;
     const session = await store.get<ParentSession>(`parent:${hash(token)}`);
     return !!session && session.principal === user && session.expiresAt > Date.now();
+  }
+  async function activeContext(id: string) {
+    const game = await store.get<GameSession>(id);
+    if (!game || game.completedAt) return null;
+    const profile = await store.get<Profile>(profileDocumentId(game.profileId));
+    const activity = activitiesForLevel(game.adventureId, game.educationLevel)[game.step];
+    return profile && activity ? { game, profile, activity } : null;
   }
   app.addHook("onRequest", async (request, reply) => {
     if (request.url.startsWith("/health/")) return;
@@ -88,7 +95,7 @@ export async function buildApp(settings: Settings) {
   });
   app.patch<{ Params: { id: string } }>("/api/profiles/:id", async (request, reply) => {
     if (!await isParent(request.cookies.coco_parent, principal(request.headers)!)) return reply.code(403).send({ error: "Desbloquea el panel parental" });
-    const update = z.object({ voiceEnabled: z.boolean().optional(), educationLevel: educationLevelSchema.optional() }).refine((value) => value.voiceEnabled !== undefined || value.educationLevel !== undefined).parse(request.body);
+    const update = z.object({ voiceEnabled: z.boolean().optional(), microphoneEnabled: z.boolean().optional(), educationLevel: educationLevelSchema.optional() }).refine((value) => Object.keys(value).length > 0).parse(request.body);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const profile = await updateProfile(store, id, update);
     return profile ?? reply.code(404).send({ error: "Perfil no encontrado" });
@@ -118,6 +125,17 @@ export async function buildApp(settings: Settings) {
     if (result === "not_found") return reply.code(404).send({ error: "Partida no encontrada" });
     if (result === "incomplete") return reply.code(409).send({ error: "Termina primero la aventura" });
     return result;
+  });
+  app.post<{ Params: { id: string } }>("/api/game-sessions/:id/voice-token", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().regex(/^game:[a-f0-9]{64}$/) }).parse(request.params);
+    const context = await activeContext(id);
+    if (!context) return reply.code(404).send({ error: "No hay una actividad activa" });
+    if (!context.profile.voiceEnabled || !context.profile.microphoneEnabled) return reply.code(403).send({ error: "El micrófono no está activado para este perfil" });
+    try {
+      const token = await issueSpeechToken();
+      if (!token) return reply.code(503).send({ error: "El reconocimiento de voz no está configurado" });
+      return reply.header("Cache-Control", "no-store").send(token);
+    } catch { return reply.code(503).send({ error: "El reconocimiento de voz no está disponible" }); }
   });
   app.post("/api/voice/synthesize", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
     const { text, language } = voiceSchema.parse(request.body);

@@ -72,8 +72,36 @@ test("una ruta avanza entre paradas y continúa donde se dejó", async ({ page }
   await expect(page.getByRole("heading", { name: /7 hojas/ })).toBeVisible();
 });
 
-for (const width of [320, 768, 1366]) {
-  test(`la navegación y una aventura se adaptan a ${width}px`, async ({ page }) => {
+test("Coco lee las opciones y acepta una respuesta hablada autorizada", async ({ page }) => {
+  const spoken: string[] = [];
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await page.route("**/api/voice/synthesize", async (route) => {
+    spoken.push((route.request().postDataJSON() as { text: string }).text);
+    await route.fulfill({ status: 200, contentType: "audio/mpeg", body: "test" });
+  });
+  await page.route("**/src/recognition.ts*", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: 'export async function recognizeAnswer() { return "cinco"; }',
+  }));
+  await page.goto("/familia");
+  await page.getByLabel("PIN parental").fill("123456");
+  await page.getByRole("button", { name: "Desbloquear" }).click();
+  await page.getByLabel("Nuevo perfil").fill("Voz de prueba");
+  await page.getByRole("button", { name: "Añadir" }).click();
+  const familyProfile = page.locator(".family-profile").filter({ hasText: "Voz de prueba" });
+  await familyProfile.getByRole("button", { name: "Micrófono: desactivado" }).click();
+  await expect(familyProfile.getByRole("button", { name: "Micrófono: activado" })).toBeVisible();
+  await page.getByRole("link", { name: "← Volver" }).click();
+  await page.getByRole("button", { name: /Voz de prueba/ }).click();
+  await page.getByRole("link", { name: /paseo cortito.*bosque misterioso/i }).click();
+  await expect.poll(() => spoken.some((text) => text.includes("Opciones:"))).toBe(true);
+  await page.getByRole("button", { name: /Responder hablando/ }).click();
+  await expect(page.getByText("¡Genial! 🌟")).toBeVisible();
+  await expect.poll(() => spoken.some((text) => text.includes("Has elegido 5") && text.includes("Tres y dos"))).toBe(true);
+});
+
+test("la navegación y una aventura se adaptan a móvil, tablet y escritorio", async ({ page }) => {
+  for (const width of [320, 768, 1366]) {
     await page.setViewportSize({ width, height: 900 });
     const assertControlsFit = async () => {
       const clipped = await page.locator("a, button, input, select").evaluateAll((elements) =>
@@ -88,8 +116,10 @@ for (const width of [320, 768, 1366]) {
     await assertControlsFit();
     await page.getByRole("link", { name: /vamos a jugar/i }).click();
     await page.getByRole("link", { name: /crear perfil/i }).click();
-    await page.getByLabel("PIN parental").fill("123456");
-    await page.getByRole("button", { name: "Desbloquear" }).click();
+    if (width === 320) {
+      await page.getByLabel("PIN parental").fill("123456");
+      await page.getByRole("button", { name: "Desbloquear" }).click();
+    }
     await assertControlsFit();
     await page.getByLabel("Nuevo perfil").fill(`Exploradora ${width}`);
     await page.getByRole("button", { name: "Añadir" }).click();
@@ -101,5 +131,5 @@ for (const width of [320, 768, 1366]) {
     await page.getByRole("link", { name: /paseo cortito.*bosque misterioso/i }).click();
     await expect(page.getByRole("button", { name: "5", exact: true })).toBeVisible();
     await assertControlsFit();
-  });
-}
+  }
+});
