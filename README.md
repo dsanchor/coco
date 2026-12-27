@@ -95,6 +95,19 @@ El servicio dispone de endpoints `/health/live` y `/health/ready`. El
 frontend no recibe claves de Azure. El almacenamiento local, las variables
 de entorno y los resultados de pruebas están excluidos de Git.
 
+## Imágenes en GitHub Packages
+
+Cada push ejecuta `.github/workflows/publish-images.yml` y publica las imágenes
+`ghcr.io/<propietario>/<repositorio>-api` y
+`ghcr.io/<propietario>/<repositorio>-web` en GitHub Container Registry. Cada
+imagen recibe etiquetas de rama o tag y de commit (`sha-<SHA completo>`); la
+rama predeterminada también publica `latest`. El workflow usa `GITHUB_TOKEN`
+con permiso de escritura de paquetes, que debe estar habilitado en el
+repositorio. La visibilidad y el acceso a los paquetes se gestionan en GitHub.
+
+Esta publicación es independiente del script de despliegue de Azure, que
+construye y publica sus imágenes en Azure Container Registry.
+
 ## Despliegue en Azure
 
 **La plantilla y el script se validan sintácticamente; el despliegue real
