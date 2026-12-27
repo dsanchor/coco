@@ -1,0 +1,19 @@
+{
+  "name": "coco",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w @coco/api\" \"npm run dev -w @coco/web\"",
+    "build": "npm run build -w @coco/contracts && npm run build -w @coco/api && npm run build -w @coco/web",
+    "test": "npm run build -w @coco/contracts && npm run build -w @coco/api && npm run test -w @coco/api && npm run test -w @coco/web",
+    "typecheck": "npm run build -w @coco/contracts && npm run typecheck -w @coco/api && npm run typecheck -w @coco/web",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.53.0",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3"
+  }
+}

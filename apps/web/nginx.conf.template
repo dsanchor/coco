@@ -1,0 +1,24 @@
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    access_log off;
+
+    location = /health/live { access_log off; return 200 'ok'; }
+    location = /health/ready { access_log off; return 200 'ok'; }
+    location /api/ {
+        proxy_pass https://${API_UPSTREAM};
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_set_header Host $host;
+        proxy_set_header X-Coco-Proxy-Secret "${PROXY_SHARED_SECRET}";
+        proxy_set_header X-Coco-Principal $http_x_ms_client_principal;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

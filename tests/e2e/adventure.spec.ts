@@ -1,0 +1,31 @@
+import { expect, test } from "@playwright/test";
+
+test("una familia crea un perfil y completa una aventura", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /vamos a jugar/i }).click();
+  await page.getByRole("link", { name: /crear perfil/i }).click();
+  await page.getByLabel("PIN parental").fill("123456");
+  await page.getByRole("button", { name: "Desbloquear" }).click();
+  await page.getByLabel("Nuevo perfil").fill("Exploradora");
+  await page.getByLabel("Nivel educativo", { exact: true }).selectOption("1");
+  await page.getByRole("button", { name: "Añadir" }).click();
+  await page.getByRole("link", { name: "← Volver" }).click();
+  await page.getByRole("button", { name: /Exploradora/ }).click();
+  await page.getByRole("link", { name: /Explorar aventura/ }).click();
+  await expect(page.getByRole("link", { name: "Cambiar jugador" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Volver a los mundos/ })).toBeVisible();
+  await page.getByRole("button", { name: "4", exact: true }).click();
+  await expect(page.getByText("¡Buen intento! 💜")).toBeVisible();
+  await page.getByRole("button", { name: "Intentarlo otra vez" }).click();
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("button", { name: /Continuar/ }).click();
+  await page.getByRole("button", { name: "Junto al árbol" }).click();
+  await page.getByRole("button", { name: /Continuar/ }).click();
+  await page.getByRole("button", { name: "Red", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /lo has conseguido/i })).toBeVisible();
+  await page.getByRole("link", { name: /seguir explorando/i }).click();
+  await expect(page.getByText("⭐", { exact: false }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Exploradora")).toBeVisible();
+  await expect(page.getByText(/51/)).toBeVisible();
+});

@@ -1,0 +1,38 @@
+# Squad: ignore runtime state (logs, inbox, sessions)
+.squad/orchestration-log/
+.squad/log/
+.squad/decisions/inbox/
+.squad/sessions/
+.squad/.scratch/
+# Squad: SubSquad activation file (local to this machine)
+.squad-workstream
+
+# Dependencies, builds, and test output
+node_modules/
+**/dist/
+coverage/
+.vite/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Local configuration, credentials, and application data
+.env
+.env.*
+!.env.example
+*.env
+*.local
+*.local.json
+*.key
+*.pem
+*.p12
+*.pfx
+.azure/
+.local/
+
+# Logs and operating system metadata
+*.log
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+*:sec.endpointdlp

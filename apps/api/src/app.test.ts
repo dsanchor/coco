@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildApp } from "./app.js";
+import { LocalFileStore } from "./store.js";
+
+const root = await mkdtemp(join(tmpdir(), "coco-tests-"));
+let index = 0;
+const secret = "test-proxy-secret-0123456789-abcdefgh";
+const principalHeader = Buffer.from(JSON.stringify({ claims: [{ typ: "oid", val: "test-principal" }] })).toString("base64");
+const trusted = { "x-coco-proxy-secret": secret, "x-coco-principal": principalHeader, origin: "https://coco.test" };
+const instances: Awaited<ReturnType<typeof buildApp>>[] = [];
+async function setup() {
+  const file = join(root, `data-${index++}.json`);
+  const store = new LocalFileStore(file);
+  const app = await buildApp({ store, production: true, pin: "123456", proxySecret: secret, allowedPrincipals: ["test-principal"], appOrigin: "https://coco.test" });
+  instances.push(app);
+  return { app, store, file };
+}
+afterEach(async () => { await Promise.all(instances.splice(0).map((app) => app.close())); });
+
+describe("API y progreso", () => {
+  it("rechaza accesos sin proxy, orígenes ajenos y administración sin PIN", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/profiles" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/api/parent/unlock", headers: { ...trusted, origin: "https://other.test" }, payload: { pin: "123456" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: "/api/profiles", headers: trusted, payload: { name: "Prueba" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "999999" } })).statusCode).toBe(401);
+  });
+  it("persiste avances por nivel y no duplica recompensas con reintentos concurrentes", async () => {
+    const { app, file } = await setup();
+    const unlocked = await app.inject({ method: "POST", url: "/api/parent/unlock", headers: trusted, payload: { pin: "123456" } });
+    const cookie = unlocked.headers["set-cookie"]!.toString().split(";")[0];
+    const headers = { ...trusted, cookie };
+    const created = await app.inject({ method: "POST", url: "/api/profiles", headers, payload: { name: "Perfil de prueba", educationLevel: 2 } });
+    const profileId = created.json().id as string;
+    const start = (await app.inject({ method: "POST", url: "/api/game-sessions", headers, payload: { profileId, adventureId: "bosque" } })).json();
+    expect(start.activity.prompt).toContain("7 manzanas");
+    expect(start.activity.answer).toBeUndefined();
+    const payload = { mutationId: randomUUID(), activityId: start.activity.id, answer: "12" };
+    const replies = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: `/api/game-sessions/${start.id}/attempts`, headers, payload })));
+    expect(replies[0].json()).toEqual(replies[1].json());
+    expect(replies[0].json().correct).toBe(true);
+    const profiles = (await app.inject({ method: "GET", url: "/api/profiles", headers })).json();
+    expect(profiles.find((item: { id: string }) => item.id === profileId).xp).toBe(10);
+    await app.inject({ method: "PATCH", url: `/api/profiles/${profileId}`, headers, payload: { educationLevel: 3 } });
+    const changed = (await app.inject({ method: "POST", url: "/api/game-sessions", headers, payload: { profileId, adventureId: "bosque" } })).json();
+    expect(changed.id).not.toBe(start.id);
+    expect(changed.activity.prompt).toContain("4 cestas");
+    await app.inject({ method: "PATCH", url: `/api/profiles/${profileId}`, headers, payload: { educationLevel: 2 } });
+    const reloaded = new LocalFileStore(file);
+    const { startGame } = await import("./game.js");
+    const resumed = await startGame(reloaded, profileId, "bosque");
+    expect(resumed?.id).toBe(start.id);
+    expect(resumed?.step).toBe(1);
+  });
+  it("permite repetir aventuras sin volver a conceder la misma estrella", async () => {
+    const { store } = await setup();
+    const { createProfile, startGame, answerGame, restartGame, getProgress } = await import("./game.js");
+    const profile = await createProfile(store, "Exploradora", 1);
+    const game = await startGame(store, profile.id, "bosque");
+    expect(game).not.toBeNull();
+    for (let round = 0; round < 2; round++) {
+      for (const [activityId, answer] of [["bosque-1", "5"], ["bosque-2", "Junto al árbol"], ["bosque-3", "Red"]]) {
+        const result = await answerGame(store, game!.id, { mutationId: randomUUID(), activityId, answer });
+        expect(typeof result === "object" && result.correct).toBe(true);
+      }
+      if (round === 0) {
+        expect(typeof await restartGame(store, game!.id)).toBe("object");
+        expect((await getProgress(store, profile.id))[0].completedAt).toBeTruthy();
+      }
+    }
+    const saved = await store.get(`profile:${profile.id}`);
+    expect(saved?.stars).toBe(1);
+  });
+});
+
+import { afterAll } from "vitest";
+afterAll(async () => { await rm(root, { recursive: true, force: true }); });
