@@ -165,6 +165,37 @@ describe("Generación y publicación parental", () => {
       expect(await store.list("adventure-draft")).toEqual([]);
     }
   });
+  it("regenera solo el lote inválido y guarda el borrador cuando la respuesta corregida es válida", async () => {
+    const mock = provider();
+    const normal = mock.getMockImplementation()!;
+    const invalid = generated().activities.slice(0, 3);
+    invalid[0].answer = "No es una opción";
+    mock.mockImplementationOnce(normal).mockResolvedValueOnce(new Response(JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ activities: invalid }) } }],
+    })));
+    const { app, headers, store } = await setup();
+    const reply = await app.inject({ method: "POST", url: "/api/parent/adventure-drafts", headers, payload: input });
+    expect(reply.statusCode).toBe(201);
+    expect(await store.list("adventure-draft")).toHaveLength(1);
+    expect(mock).toHaveBeenCalledTimes(6);
+    const rejected = JSON.parse(mock.mock.calls[1][1].body);
+    const retried = JSON.parse(mock.mock.calls[2][1].body);
+    expect(JSON.parse(retried.messages[1].content)).toEqual(JSON.parse(rejected.messages[1].content));
+    expect(retried.messages[0].content).toContain("El lote anterior no cumplió la validación");
+    expect(retried.messages[0].content).toContain("Reto 1: En multiple_choice y math_visual, answer debe coincidir exactamente con una opción.");
+    expect(retried.messages[1].content).not.toContain("No es una opción");
+  });
+  it("limita los reintentos de un lote inválido y nunca guarda resultados parciales", async () => {
+    const output = generated();
+    output.activities[0].answer = "No es una opción";
+    const mock = provider(output);
+    const { app, headers, store } = await setup();
+    const reply = await app.inject({ method: "POST", url: "/api/parent/adventure-drafts", headers, payload: input });
+    expect(reply.statusCode).toBe(502);
+    expect(reply.json().code).toBe("generation_invalid_output");
+    expect(mock).toHaveBeenCalledTimes(4);
+    expect(await store.list("adventure-draft")).toEqual([]);
+  });
   it("no inventa un fallback sin configuración ni persiste fallos/truncamiento del proveedor", async () => {
     for (const suffix of ["ENDPOINT", "DEPLOYMENT", "KEY"]) {
       vi.stubEnv(`AZURE_ADVENTURE_${suffix}`, ""); vi.stubEnv(`AZURE_FOUNDRY_${suffix}`, "");

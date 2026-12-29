@@ -218,7 +218,10 @@ Exactamente ${input.perSubject + 1} paradas: una por ronda de materias elegidas 
   const collected: z.infer<typeof generatedActivitySchema>[] = [];
   for (let offset = 0; offset < expected.length; offset += 3) {
     const batch = expected.slice(offset, offset + 3);
-    const result = await requestBatch(config, { ...input, iconGallery, narrative: metadata, startIndex: offset, slots: batch }, `${shared}
+    let accepted: z.infer<typeof generatedActivitySchema>[] | undefined;
+    let feedback = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await requestBatch(config, { ...input, iconGallery, narrative: metadata, startIndex: offset, slots: batch }, `${shared}
 Devuelve {activities:[{templateId,type,subject,prompt,instruction?,visual?,options,answer,hint,explanation}]}.
 Exactamente ${batch.length} actividades en orden de slots, respetando id como templateId, materia y tipo; son patrones pedagógicos, no mecánicas nuevas.
 Usa startIndex para variar los retos entre lotes. Cada reto debe ser inequívoco y contener el contexto necesario.
@@ -226,15 +229,33 @@ prompt<=200, instruction<=100, explanation<=120, hint<=150 caracteres; 2-4 opcio
 answer: una opción en multiple_choice/math_visual; permutación exacta de todas las opciones en ordering.
 math_visual exige 1-12 iconos en visual, solo de iconGallery. No añadas id/startStep ni campos extra.
 Genera una pista específica para CADA reto, orientada al razonamiento y sin mencionar la respuesta ni la secuencia correcta. No repitas pistas.
-El slot final integra las materias elegidas.`, 300 + batch.length * 450, deadline, signal);
-    try {
-      const parsed = z.object({ activities: z.array(generatedActivitySchema).length(batch.length) }).strict().parse(result);
-      parsed.activities.forEach((activity, index) => {
-        const slot = batch[index];
-        if (activity.subject !== slot.subject || activity.type !== slot.type || activity.templateId !== slot.id) throw new Error();
-      });
-      collected.push(...parsed.activities);
-    } catch { throw new GenerationError(502, "generation_invalid_output", "Un lote de retos no supera la validación. No se ha guardado."); }
+El slot final integra las materias elegidas.${attempt ? `\nEl lote anterior no cumplió la validación. Genera uno nuevo y comprueba cada requisito antes de responder. ${feedback}` : ""}`, 300 + batch.length * 450, deadline, signal);
+      const parsed = z.object({ activities: z.array(generatedActivitySchema).length(batch.length) }).strict().safeParse(result);
+      if (parsed.success && parsed.data.activities.every((activity, index) =>
+        activity.subject === batch[index].subject && activity.type === batch[index].type && activity.templateId === batch[index].id)) {
+        accepted = parsed.data.activities;
+        break;
+      }
+      if (parsed.success) {
+        feedback = "Comprueba que templateId, subject y type coincidan exactamente con cada slot, en el mismo orden.";
+      } else {
+        const messages: Record<string, string> = {
+          "Duplicate options": "Las opciones deben ser distintas.",
+          "Ordering requires an exact permutation": "En ordering, answer debe contener cada opción exactamente una vez.",
+          "Answer must be an option": "En multiple_choice y math_visual, answer debe coincidir exactamente con una opción.",
+          "Missing visual": "math_visual requiere iconos de la galería en visual.",
+          "Hint includes the solution": "La pista no puede contener la respuesta, ni siquiera como parte de otra palabra.",
+        };
+        const fields = new Set(["activities", "templateId", "type", "subject", "prompt", "instruction", "visual", "options", "answer", "hint", "explanation"]);
+        feedback = parsed.error.issues.slice(0, 5).map((issue) => {
+          const index = typeof issue.path[1] === "number" ? `Reto ${issue.path[1] + 1}: ` : "";
+          const field = [...issue.path].reverse().find((part): part is string => typeof part === "string" && fields.has(part));
+          return `${index}${messages[issue.message] ?? (issue.code === "unrecognized_keys" ? "No añadas campos extra." : `Revisa ${field ?? "la estructura"} y sus límites.`)}`;
+        }).join(" ");
+      }
+    }
+    if (!accepted) throw new GenerationError(502, "generation_invalid_output", "Un lote de retos no supera la validación. No se ha guardado.");
+    collected.push(...accepted);
   }
   let output: z.infer<typeof generatedSchema>;
   try {
